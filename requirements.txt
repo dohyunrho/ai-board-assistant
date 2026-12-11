@@ -5,3 +5,4 @@ requests==2.34.2
 google-genai==3.9.0
 openai==3.66.0
 chromadb==1.5.9
+mcp==2.3.0
