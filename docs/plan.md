@@ -13,7 +13,7 @@
 | 벡터 저장소 | Chroma | chunk, 임베딩, 메타데이터 저장 |
 | LLM (채팅) | **DeepInfra `DeepSeek-V4.1-Flash-1017` 기본, Groq·Gemini 예비** | DeepInfra는 유료지만 매우 싸다(100만 토큰당 정가 입력 $0.20, 출력 $0.60, 2026-12-11 기준 51% 할인 중). 실패하면 DeepInfra `DeepSeek-V4-Flash` → 무료인 Groq → Gemini 순서로 넘어간다. 모델은 `.env`의 `DEEPINFRA_MODEL`, `GROQ_MODEL`, `GEMINI_MODEL`로 바꿀 수 있다 |
 | 임베딩 | DeepInfra `Qwen/Qwen3-Embedding-8B` (4096차원, 100만 토큰당 $0.01) | DeepInfra 키가 없으면 Gemini `gemini-embedding-001`. 관련·무관 질문의 점수 차가 Gemini보다 커서 바꿨다(9절). Chroma 기본 모델(영어 중심)은 쓰지 않고 벡터를 직접 넣는다 |
-| MCP | 공식 Python SDK(FastMCP) 서버 | 별도 프로세스로 실행 |
+| MCP | 공식 Python SDK(`mcp` 2.3.0, `MCPServer`) stdio 서버 | 별도 프로세스로 실행. v2에서 FastMCP가 `MCPServer`로 이름이 바뀌었다 |
 | Agent | LLM function calling (DeepInfra 기본, Groq·Gemini 예비) | Agent가 MCP 클라이언트로 서버에 붙어 `list_tools` 결과를 function 선언으로 넘김 |
 | Seed 데이터 | LLM으로 생성(30개 이상) | 생성 조건은 5절 참고 |
 
@@ -243,7 +243,12 @@ ai-board-assistant/
 │   ├── index.py         # 임베딩 → Chroma 저장, 글 단위 갱신, 검색
 │   └── answer.py        # 질문 → 글 단위 묶기 → 기준선 → 근거 기반 프롬프트 → 출처 검증
 ├── chroma_data/         # Chroma 색인 파일 (git 제외, --rebuild로 다시 만듦)
-├── mcp_server/          # (Day 4) FastMCP 서버와 tool 정의
+├── mcp_server/
+│   ├── server.py        # MCPServer 생성, tool 8개 등록 (python -m mcp_server 로 stdio 실행)
+│   ├── board_tools.py   # 게시판 tool 6개
+│   ├── movie_tools.py   # TMDB tool 2개
+│   ├── common.py        # 오류 형식·변환(@tool_errors), 입력 정리, 호출 로그 middleware
+│   └── client_demo.py   # 확인용 클라이언트: list_tools, tool 호출 결과 출력
 ├── agent/               # (Day 5) function calling 루프, MCP 클라이언트
 ├── seed/                # generate_seed.py (Gemini로 생성), posts.json, load_seed.py (적재)
 ├── static/
@@ -252,11 +257,12 @@ ai-board-assistant/
 │   └── css/style.css
 ├── docs/study/          # Day별 학습 문서 (개념 설명, 스스로 점검 질문)
 ├── notebooks/           # Day별 학습 노트 (dayN_*.ipynb): 그날 구현한 것을 직접 실행하며 확인
-├── tests/               # (Day 4~) tool 검증·오류·Agent 루프 테스트, 가짜 LLM 응답 사용
+├── tests/               # pytest. tool 검증·오류·로그 (Day 5에 Agent 루프 추가), 가짜 LLM·TMDB, 테스트 전용 DB
 ├── logs/                # LLM 호출, 색인, RAG 답변 로그 (Day 4~ tool 호출, Agent 실행 로그) (git 제외)
 ├── .env.example
 ├── requirements.txt
-└── requirements-dev.txt # 노트북 실행용 (notebook, ipykernel)
+├── pytest.ini
+└── requirements-dev.txt # 노트북 실행·테스트용 (notebook, ipykernel, pytest)
 ```
 
 환경 변수: `ADMIN_PASSWORD`, `DEEPINFRA_API_KEY`, `DEEPINFRA_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `TMDB_API_KEY`, `MONGO_URI`, `MONGO_DB`, `CHROMA_PATH`, `LLM_CACHE`
@@ -388,7 +394,7 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 | API 목록 | 없음 | Day 5 이후 |
 | 데이터 구조 | 없음 | 언제든 (4절에서 옮김) |
 | RAG 구현 방식 | 있음 (흐름, 기준선 측정, 근거 부족 처리) | Day 3 |
-| MCP tool 목록 | 없음 | Day 4 |
+| MCP tool 목록 | 있음 (tool 표, 검증·오류·로그, 확인 명령) | Day 4 |
 | Agent 처리 흐름 | 없음 | Day 5 |
 | 통합 시나리오 실행 결과 | 없음 | Day 5 |
 | 테스트 질문 5개와 결과 | 없음 | 발표 전 (1절 원칙 6: 미리 실행해 기록) |
@@ -430,3 +436,35 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 - 질문 임베딩이 가끔 느리다. 같은 질문 임베딩 캐시나 시간 초과를 짧게 두고 다른 제공자로 넘기는 방법이 있지만, 임베딩 제공자를 바꾸면 벡터 공간이 달라 넘길 수 없다. 시연 전에 한 번 질문해 두는 것으로 대신한다.
 - 답변을 스트리밍하지 않는다. 답을 다 만든 뒤 한 번에 보여 준다.
 - "출처 번호와 그 문장 내용이 맞는가"는 코드로 확인하지 않는다(범위 밖 번호만 지움). 눈으로 확인했고, 틀린 사례는 보지 못했다.
+
+## 12. Day 4 결과 (2026-12-11)
+
+**만든 것**
+- [x] `mcp_server/`: 공식 SDK `mcp` 2.3.0의 `MCPServer`로 만든 stdio 서버. 필수 tool 8개(3절 표). 선택 tool `get_movie_recommendations`는 아직 만들지 않았다
+- [x] 공통: 입력 검증 두 겹(SDK 스키마 + tool 안의 `clean_text`·ID 확인), 오류 형식 `{"error": {"code", "message"}}` + `isError`, 호출 로그 `logs/mcp_tools.jsonl`(middleware에서 남겨 스키마 검증에서 막힌 호출도 기록)
+- [x] 모든 tool은 읽기 전용. `create_post_draft`도 `saved: false`인 초안만 돌려준다
+- [x] 결과는 줄바꿈 없는 JSON으로 돌려준다. SDK 기본(들여쓰기 2칸)보다 20~30% 짧다
+- [x] `mcp_server/client_demo.py`: 서버를 하위 프로세스로 띄워 `list_tools`와 tool 호출(정상·오류)을 출력 (과제 8절)
+- [x] `tests/` pytest 33개: tool마다 정상·입력 오류·외부 실패, 서버 공통(목록, 없는 tool, 내부 오류 숨김, 로그). LLM·TMDB·검색은 가짜, DB는 `ai_board_mcptest`를 썼다가 지운다. 0.4초
+
+**`detect_duplicate` 기준점** — 새 글 18개의 1위 글 점수 (Qwen3-Embedding-8B, 게시글 33개)
+
+| 새 글 종류 | 개수 | 1위 점수 | 0.80 / 0.60 판정 |
+| --- | --- | --- | --- |
+| 기존 글과 같은 질문을 다른 말로 | 8 | 0.723 ~ 0.929 | duplicate 7, related 1 (듄 복습: 기존 글이 "예매 + 복습" 두 가지를 물어 절반만 겹침) |
+| 같은 영화, 다른 질문 | 6 | 0.574 ~ 0.751 | duplicate 0, related 5, new 1 |
+| 게시판에 없는 주제 | 4 | 0.483 ~ 0.581 | new 4 |
+
+- 잘못 "중복"이라고 하면 새 질문을 막게 되므로, 다른 질문의 최고점(0.751)보다 위인 0.80에 두었다. related 기준 0.60은 Day 3 RAG 기준선과 같다.
+
+**걸린 시간**: DB만 쓰는 tool과 오류는 0~40ms, TMDB tool 0.5~1.1초(캐시되면 거의 0), LLM tool 0.7~2.8초, `detect_duplicate` 1.9~5.6초(임베딩).
+
+**바꾼 것 / 알게 된 것**
+- 예습 문서의 `FastMCP`는 SDK v2에서 `MCPServer`로 이름이 바뀌었다(`mcp.server.mcpserver`). 클라이언트도 `ClientSession` + `stdio_client` 대신 통합 `Client`를 쓴다. `Client(서버 객체)`로 같은 프로세스 안에서 붙을 수 있어 테스트가 간단해졌다.
+- tool 함수 안에서만 로그를 남기면 SDK 스키마 검증에서 막힌 호출이 빠진다. 그래서 로그를 middleware로 옮겼고, 같은 자리에서 SDK의 영어 오류를 우리 형식으로 바꾼다.
+- `python -m mcp_server`는 프로젝트 폴더에서만 된다. 다른 MCP 앱에 등록할 때는 `mcp_server\__main__.py` 전체 경로로 실행한다(어느 폴더에서 띄워도 동작 확인).
+
+**남은 것 / Day 5로 넘기는 것**
+- Agent(동기 Flask)에서 비동기 MCP 클라이언트를 어떻게 부를지: 요청마다 서버 프로세스를 띄울지, 하나를 계속 띄워 둘지.
+- `list_tools`의 `inputSchema`를 LLM function 선언으로 바꾸기. 스키마의 `title` 같은 불필요한 필드는 빼서 토큰을 줄일 수 있다.
+- 선택 tool `get_movie_recommendations`(기능 D)는 시간이 남으면.

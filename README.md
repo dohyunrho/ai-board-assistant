@@ -72,6 +72,37 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 - 게시글 속 명령(간접 프롬프트 인젝션)은 프롬프트 규칙으로 따르지 말라고 하고, 출처 번호 검증과 화면의 HTML 이스케이프는 코드로 합니다.
 - 코드: `rag/documents.py`(chunk), `rag/index.py`(색인·검색), `rag/answer.py`(답변), `api/rag.py`(`POST /api/rag/ask`). 자세한 이유와 측정은 [Day 3 학습 문서](docs/study/day3_rag_answer.md)에 있습니다.
 
+## MCP 서버와 tool
+
+`mcp_server/`는 공식 Python SDK(`mcp` 2.3.0의 `MCPServer`)로 만든 stdio MCP 서버입니다. 모든 tool은 **읽기 전용**이고 게시판에 글을 저장하지 않습니다.
+
+| tool | 입력 (*필수) | 하는 일 |
+| --- | --- | --- |
+| `search_posts` | keyword, tag, movie_id, days(1~365), limit(1~30) | 조건으로 글 목록 찾기(최신순). 본문은 앞 100자만, 많이 쓰인 태그 5개 |
+| `get_post` | post_id* | 글 하나의 본문과 댓글 전체 |
+| `summarize_thread` | post_id* | 글과 댓글 흐름 요약, 주요 의견, 의견이 모였는지 (LLM) |
+| `suggest_tags` | title*, body, max_tags(1~5) | 태그 추천. 게시판에 있는 태그 우선, 기존/새 태그 구분 (LLM) |
+| `detect_duplicate` | title*, body, exclude_post_id | 비슷한 글 찾기. 임베딩 점수 0.80 이상 duplicate, 0.60 이상 related, 그 아래 new |
+| `create_post_draft` | request*, movie_title | 제목·본문·태그 초안 (LLM). 저장하지 않음(`saved: false`) |
+| `get_movie_info` | title*, year | TMDB 영화 정보(줄거리, 장르, 감독, 출연진, 평점)와 우리 게시판 글 수 |
+| `get_now_playing` | limit(1~20) | TMDB 현재 상영작과 작품별 게시판 글 수 |
+
+- **입력 검증 두 겹**: 타입·범위·길이는 SDK가 스키마로 막고, 공백만 있는 값·ID 형식·없는 글은 tool 안에서 막습니다.
+- **오류 형식**: 어디서 실패하든 `{"error": {"code", "message"}}` + MCP `isError: true`. 코드는 `validation_error`, `unknown_tool`, `post_not_found`, `movie_not_found`, `tmdb_*`, `llm_unavailable`, `llm_bad_output`, `index_not_ready`, `internal_error`(자세한 내용은 숨김).
+- **호출 로그**: `logs/mcp_tools.jsonl`에 호출마다 한 줄(시간, tool, 입력, 성공 여부, 결과 요약 또는 오류, 걸린 시간). 스키마 검증에서 막힌 호출도 남습니다.
+- 자세한 설계 이유와 측정은 [Day 4 학습 문서](docs/study/day4_mcp.md)에 있습니다.
+
+```powershell
+.venv\Scripts\python -m mcp_server.client_demo                  # 서버를 띄워 tool 목록과 예시 호출(정상·오류) 출력
+.venv\Scripts\python -m mcp_server.client_demo --list           # tool 목록과 입력 스키마
+.venv\Scripts\python -m mcp_server.client_demo get_post "{\"post_id\": \"...\"}"
+.venv\Scripts\python -m pytest                                  # tool 테스트 (requirements-dev.txt 필요)
+```
+
+테스트(`tests/`, 33개)는 LLM·TMDB·검색을 가짜로 바꾸고 테스트 전용 DB(`ai_board_mcptest`)를 썼다가 지웁니다. 키와 네트워크가 없어도 돌아갑니다.
+
+다른 MCP 앱(예: Claude Desktop)에 붙일 때는 명령을 `<프로젝트>\.venv\Scripts\python.exe`, 인자를 `<프로젝트>\mcp_server\__main__.py`(전체 경로)로 등록하면 됩니다. 어느 폴더에서 띄워도 서버가 스스로 프로젝트 폴더로 이동하고 `.env`를 읽습니다.
+
 seed를 새로 만들 때만 (Gemini 13회 호출):
 
 ```powershell
@@ -80,7 +111,7 @@ seed를 새로 만들 때만 (Gemini 13회 호출):
 
 ## 학습 자료
 
-- **학습 문서** [docs/study/](docs/study/README.md): Day마다 공부할 개념(왜 이렇게 만들었는지)을 정리한 Markdown 문서. Day 4·5는 예습용으로 먼저 써 두었습니다.
+- **학습 문서** [docs/study/](docs/study/README.md): Day마다 공부할 개념(왜 이렇게 만들었는지)을 정리한 Markdown 문서. Day 5는 예습용으로 먼저 써 두었습니다.
 - **학습 노트북** `notebooks/`: 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북.
 
 ### 학습 노트북 (notebooks/)
@@ -92,6 +123,7 @@ Day마다 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북입
 | [day1_board.ipynb](notebooks/day1_board.ipynb) | MongoDB 문서 구조와 인덱스, API 검증과 오류 형식, TMDB 캐시, seed 변환 |
 | [day2_llm_rag.ipynb](notebooks/day2_llm_rag.ipynb) | LLM 자동 전환, tool 호출, 임베딩과 코사인 유사도, chunk 나누기, Chroma 검색 |
 | [day3_rag_answer.ipynb](notebooks/day3_rag_answer.ipynb) | 글 단위 묶기, 기준선 측정, 근거 기반 프롬프트, 출처 검증, 근거 부족 두 갈래, 프롬프트 인젝션 실험, API 오류 응답 |
+| [day4_mcp.ipynb](notebooks/day4_mcp.ipynb) | 함수 → tool 스키마, JSON-RPC를 stdio로 직접 보내기, tool 호출, 입력 검증 두 겹, 외부 실패를 오류 결과로, LLM tool, 호출 로그 |
 
 ```powershell
 .venv\Scripts\python -m pip install -r requirements-dev.txt   # 처음 한 번
