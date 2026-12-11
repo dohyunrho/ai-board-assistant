@@ -7,14 +7,36 @@
 
 필요한 것: Python 3.12, 로컬 MongoDB(27017 포트)
 
+**탐색기에서 `start.bat`을 더블클릭**하거나 PowerShell에서:
+
 ```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-Copy-Item .env.example .env   # 그다음 .env에 TMDB_API_KEY와 LLM 키(DEEPINFRA/GROQ/GEMINI 중 하나 이상)를 채운다
-.venv\Scripts\python app.py
+.\start.bat
 ```
 
-브라우저에서 http://localhost:5000 을 엽니다.
+`start.bat`이 하는 일:
+1. 가상환경 `.venv`가 없으면 만들고 패키지를 설치합니다(처음 한 번, 1~2분). `requirements.txt`가 바뀌면 다시 맞춥니다.
+2. `run.py`가 실행 전 점검을 합니다.
+   - `.env`가 없으면 `.env.example`을 복사해 만들고 멈춥니다. `.env`에 `TMDB_API_KEY`와 LLM 키(DEEPINFRA/GROQ/GEMINI 중 하나 이상)를 채운 뒤 다시 실행하세요.
+   - MongoDB에 연결되지 않으면 켜는 방법을 알려 주고 멈춥니다.
+   - 게시글이 하나도 없으면 seed 데이터를 넣습니다.
+   - RAG 색인이 비었거나 게시글 수와 맞지 않거나 임베딩 모델이 바뀌었으면 다시 만듭니다.
+   - 5000 포트를 이미 쓰고 있으면 다음 빈 포트를 고릅니다.
+3. 서버를 켜고 브라우저를 엽니다. 끄려면 그 창에서 `Ctrl+C`를 누릅니다.
+
+```text
+실행 전 점검
+  [OK] LLM 키: DEEPINFRA, GROQ, GEMINI
+  [OK] MongoDB 연결 (DB: ai_board)
+  [OK] 게시글 34개
+  [OK] RAG 색인 (글 34개, chunk 57개, Qwen/Qwen3-Embedding-8B)
+
+서버를 켭니다: http://localhost:5000   (끄려면 이 창에서 Ctrl+C)
+```
+
+옵션: `.\start.bat --port 5050`(포트 지정), `--no-browser`(브라우저 안 열기), `--skip-index`(색인 점검 건너뛰기).
+가상환경이 이미 있으면 `.venv\Scripts\python run.py`로 점검과 실행만 할 수도 있습니다. 점검 없이 바로 켜려면 `.venv\Scripts\python app.py`.
+
+### 따로 실행하는 명령
 
 seed 데이터 넣기 (`seed/posts.json`에 게시글 33개가 들어 있습니다):
 
@@ -95,6 +117,7 @@ VS Code에서 열 때는 오른쪽 위 커널 선택에서 `.venv`의 Python을 
 | `EMBEDDING_MODEL` | RAG 임베딩 모델 (비우면 `Qwen/Qwen3-Embedding-8B` 또는 `gemini-embedding-001`). 바꾸면 `--rebuild` 필요 |
 | `CHROMA_PATH` | Chroma 저장 폴더 (비우면 `chroma_data/`) |
 | `LLM_CACHE` | `1`이면 같은 LLM 요청에 저장된 응답을 다시 씀 (개발용) |
+| `PORT` | `run.py`가 처음 시도할 포트 (비우면 5000) |
 | `ADMIN_PASSWORD` | 관리자 비밀번호. 모든 글과 댓글을 수정·삭제할 수 있음 (비밀번호 없이 넣은 seed 글 관리용). 비우면 관리자 기능 꺼짐 |
 
 ## 출처

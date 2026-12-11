@@ -227,6 +227,8 @@ LLM에게 줄 프롬프트에 아래 조건을 넣는다.
 ```text
 ai-board-assistant/
 ├── app.py               # Flask 진입점, 화면 라우트, blueprint 등록
+├── run.py               # 실행 전 점검(.env, MongoDB, seed, RAG 색인, 포트) 후 서버 실행
+├── start.bat            # 더블클릭 실행: 가상환경·패키지 준비 후 run.py
 ├── api/
 │   ├── posts.py         # 게시글·댓글 API, 입력값 검증
 │   ├── movies.py        # 영화 API (TMDB 대신 호출)
