@@ -152,11 +152,17 @@ tool 동작 확인 (과제 8절: 실제 MCP 클라이언트에 연결하지 못�
   "tags": ["결말해석", "SF", "인셉션"],
   "movie": { "tmdb_id": 27205, "title": "인셉션" },
   "comments": [
-    { "author": "cinephile02", "body": "...", "created_at": "2026-12-08T10:00:00" }
+    { "_id": "ObjectId", "author": "cinephile02", "body": "...", "created_at": "2026-12-08T10:00:00",
+      "updated_at": "(고쳤을 때만)", "password_hash": "scrypt:..." }
   ],
-  "created_at": "2026-12-08T09:30:00"
+  "created_at": "2026-12-08T09:30:00",
+  "updated_at": "(고쳤을 때만)",
+  "password_hash": "scrypt:..."
 }
 ```
+
+- 글과 댓글의 `password_hash`는 수정·삭제용 비밀번호의 해시다(로그인이 없어서). seed 글과 댓글에는 없고, `ADMIN_PASSWORD`로만 고칠 수 있다. `db.py`의 변환 함수가 필드를 골라 담으므로 API 응답, RAG 색인, MCP tool로 나가지 않는다.
+- 댓글의 `_id`는 댓글 하나를 가리켜 고치거나 지우기 위한 것이다. 예전 댓글에는 앱을 켤 때 `ensure_comment_ids()`가 채운다.
 
 `movie`는 선택 필드다. 특정 작품에 관한 글이면 TMDB id를 넣어 두고, 같은 작품 글끼리 묶거나 작품 정보를 다시 조회할 때 쓴다. 자유 주제 글(예: "요즘 볼 만한 스릴러 추천")에는 넣지 않는다.
 
@@ -251,7 +257,7 @@ ai-board-assistant/
 └── requirements-dev.txt # 노트북 실행용 (notebook, ipykernel)
 ```
 
-환경 변수: `DEEPINFRA_API_KEY`, `DEEPINFRA_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `TMDB_API_KEY`, `MONGO_URI`, `MONGO_DB`, `CHROMA_PATH`, `LLM_CACHE`
+환경 변수: `ADMIN_PASSWORD`, `DEEPINFRA_API_KEY`, `DEEPINFRA_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `TMDB_API_KEY`, `MONGO_URI`, `MONGO_DB`, `CHROMA_PATH`, `LLM_CACHE`
 
 TMDB 이용 조건상 README와 화면에 TMDB 출처 표기를 넣는다.
 
@@ -288,6 +294,7 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 - [x] `GET /api/posts/<id>` — 상세 (본문, 댓글). 잘못된 id면 404
 - [x] `POST /api/posts` — 작성. 제목/본문 비었으면 400. 선택한 영화가 있으면 `movie` 필드도 저장
 - [x] `POST /api/posts/<id>/comments` — 댓글 작성
+- [x] (Day 3 이후 추가) `PATCH`/`DELETE /api/posts/<id>`, `PATCH`/`DELETE /api/posts/<id>/comments/<comment_id>` — 글·댓글 수정과 삭제. 쓸 때 정한 비밀번호(해시 저장)나 `ADMIN_PASSWORD`가 맞아야 한다. 틀리면 403 `wrong_password`, 비밀번호 없는 seed 글은 403 `admin_only`. 바뀌거나 지워지면 그 글의 색인도 갱신
 - [x] ObjectId를 문자열로 바꿔서 응답, 오류는 `{"error": {"code", "message"}}` 형식으로 통일
 - [x] `tmdb.py` — 검색, 상영작, 개봉 예정작, 영화 상세 함수 + 캐시 (가짜 응답으로만 확인)
 - [x] `/api/movies/search`, `/api/movies/now-playing`, `/api/movies/upcoming`, `/api/movies/<tmdb_id>`

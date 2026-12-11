@@ -31,7 +31,9 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 .venv\Scripts\python llm.py                         # LLM 연결 확인 (제공자별 답변 비교)
 ```
 
-새 글이나 댓글을 저장하면 그 글의 색인은 자동으로 갱신됩니다.
+글과 댓글을 쓰거나 고치거나 지우면 그 글의 색인은 자동으로 갱신됩니다.
+
+글과 댓글은 쓸 때 정한 비밀번호로 수정·삭제합니다(로그인이 없어서). seed 글은 비밀번호가 없으므로 `.env`의 `ADMIN_PASSWORD`로만 고칠 수 있습니다.
 
 게시글을 근거로 답하기 (화면은 http://localhost:5000/assistant):
 
@@ -93,6 +95,7 @@ VS Code에서 열 때는 오른쪽 위 커널 선택에서 `.venv`의 Python을 
 | `EMBEDDING_MODEL` | RAG 임베딩 모델 (비우면 `Qwen/Qwen3-Embedding-8B` 또는 `gemini-embedding-001`). 바꾸면 `--rebuild` 필요 |
 | `CHROMA_PATH` | Chroma 저장 폴더 (비우면 `chroma_data/`) |
 | `LLM_CACHE` | `1`이면 같은 LLM 요청에 저장된 응답을 다시 씀 (개발용) |
+| `ADMIN_PASSWORD` | 관리자 비밀번호. 모든 글과 댓글을 수정·삭제할 수 있음 (비밀번호 없이 넣은 seed 글 관리용). 비우면 관리자 기능 꺼짐 |
 
 ## 출처
 
