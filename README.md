@@ -10,7 +10,7 @@
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-Copy-Item .env.example .env   # 그다음 .env에 TMDB_API_KEY, GEMINI_API_KEY를 채운다
+Copy-Item .env.example .env   # 그다음 .env에 TMDB_API_KEY와 LLM 키(DEEPINFRA/GROQ/GEMINI 중 하나 이상)를 채운다
 .venv\Scripts\python app.py
 ```
 
@@ -39,6 +39,27 @@ seed를 새로 만들 때만 (Gemini 13회 호출):
 .venv\Scripts\python seed\generate_seed.py
 ```
 
+## 학습 자료
+
+- **학습 문서** [docs/study/](docs/study/README.md): Day마다 공부할 개념(왜 이렇게 만들었는지)을 정리한 Markdown 문서. Day 3~5는 예습용으로 먼저 써 두었습니다.
+- **학습 노트북** `notebooks/`: 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북.
+
+### 학습 노트북 (notebooks/)
+
+Day마다 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북입니다. 실제 프로젝트 코드를 불러서 동작을 보여 주고, 왜 그렇게 만들었는지 설명과 연습 문제가 들어 있습니다.
+
+| 노트북 | 내용 |
+| --- | --- |
+| [day1_board.ipynb](notebooks/day1_board.ipynb) | MongoDB 문서 구조와 인덱스, API 검증과 오류 형식, TMDB 캐시, seed 변환 |
+| [day2_llm_rag.ipynb](notebooks/day2_llm_rag.ipynb) | LLM 자동 전환, tool 호출, 임베딩과 코사인 유사도, chunk 나누기, Chroma 검색 |
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements-dev.txt   # 처음 한 번
+.venv\Scripts\python -m jupyter notebook notebooks
+```
+
+VS Code에서 열 때는 오른쪽 위 커널 선택에서 `.venv`의 Python을 고르면 됩니다. 실제 DB는 읽기만 하고, 쓰기 실습은 별도 DB에서 한 뒤 지웁니다.
+
 ## 환경 변수
 
 | 이름 | 설명 |
@@ -46,11 +67,14 @@ seed를 새로 만들 때만 (Gemini 13회 호출):
 | `MONGO_URI` | MongoDB 주소 (기본 `mongodb://localhost:27017`) |
 | `MONGO_DB` | 데이터베이스 이름 (기본 `ai_board`) |
 | `TMDB_API_KEY` | TMDB v3 API 키 또는 읽기 액세스 토큰 |
-| `GROQ_API_KEY` | Groq API 키 (채팅·Agent 기본 LLM) |
+| `DEEPINFRA_API_KEY` | DeepInfra API 키 (유료, 채팅·Agent 기본 LLM이자 임베딩) |
+| `DEEPINFRA_MODEL` | 맨 앞에 쓸 DeepInfra 모델 (비우면 `deepseek-ai/DeepSeek-V4.1-Flash-1017`) |
+| `GROQ_API_KEY` | Groq API 키 (무료, 첫 번째 예비 LLM) |
 | `GROQ_MODEL` | 맨 앞에 쓸 Groq 모델 (비우면 `openai/gpt-oss-120b`) |
-| `GEMINI_API_KEY` | Google AI Studio에서 발급한 Gemini API 키 (예비 LLM, seed 생성) |
+| `GEMINI_API_KEY` | Google AI Studio에서 발급한 Gemini API 키 (무료, 마지막 예비 LLM, seed 생성) |
 | `GEMINI_MODEL` | 맨 앞에 쓸 Gemini 모델 (비우면 `gemini-3.5-flash`) |
-| `EMBEDDING_MODEL` | RAG 임베딩 모델 (비우면 `gemini-embedding-001`) |
+| `EMBEDDING_PROVIDER` | RAG 임베딩 제공자 `deepinfra`/`gemini` (비우면 DeepInfra 키가 있을 때 deepinfra) |
+| `EMBEDDING_MODEL` | RAG 임베딩 모델 (비우면 `Qwen/Qwen3-Embedding-8B` 또는 `gemini-embedding-001`). 바꾸면 `--rebuild` 필요 |
 | `CHROMA_PATH` | Chroma 저장 폴더 (비우면 `chroma_data/`) |
 | `LLM_CACHE` | `1`이면 같은 LLM 요청에 저장된 응답을 다시 씀 (개발용) |
 

@@ -1,0 +1,20 @@
+# 학습 문서 목차
+
+Day마다 공부할 개념을 정리한 문서입니다. 각 문서는 **개념 설명 → 우리 코드에서는 → 스스로 점검 질문** 순서로 되어 있습니다.
+직접 실행해 보는 노트북(`notebooks/`)과 짝을 이룹니다. 문서로 이유를 이해하고, 노트북으로 동작을 확인하세요.
+
+| Day | 학습 문서 | 실행 노트북 | 상태 |
+| --- | --- | --- | --- |
+| 1 | [웹 게시판의 뼈대](day1_web_board.md): HTTP, Flask, fetch·XSS, MongoDB, 검증, 외부 API, seed | [day1_board.ipynb](../../notebooks/day1_board.ipynb) | 구현 완료 |
+| 2 | [LLM API와 RAG의 재료](day2_llm_rag_basics.md): 메시지·토큰, fallback, function calling, 임베딩, chunk, 벡터 DB, 검색 평가 | [day2_llm_rag.ipynb](../../notebooks/day2_llm_rag.ipynb) | 구현 완료 |
+| 3 | [근거를 대며 답하는 RAG](day3_rag_answer.md): 답변 파이프라인, grounding, 출처, 근거 부족, 프롬프트 인젝션 | (Day 3에 추가) | 예습 |
+| 4 | [MCP 서버와 tool 설계](day4_mcp.md): MCP 구조, JSON-RPC·stdio, FastMCP, tool 설계, 검증·오류, pytest·mock | (Day 4에 추가) | 예습 |
+| 5 | [Agent와 통합 시나리오](day5_agent.md): Agent 루프, 분류, 멈추는 장치, 실패 처리, 로그, 안전 | (Day 5에 추가) | 예습 |
+
+**예습** 문서는 구현 전에 개념을 먼저 익히려고 쓴 것입니다. 그날 구현이 끝나면 실제 코드 위치와 측정 결과로 내용을 고치고 노트북을 추가합니다.
+
+## 공부하는 방법 제안
+1. 그날 작업 전에 학습 문서를 한 번 읽는다(예습).
+2. 작업 후 노트북을 위에서부터 실행하며 문서의 설명이 실제로 그런지 확인한다.
+3. 문서 끝의 "스스로 설명해 보기"를 말이나 글로 답해 본다. 막히는 부분이 다시 볼 곳이다.
+4. 노트북의 연습 문제를 푼다.
