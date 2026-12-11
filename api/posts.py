@@ -4,6 +4,9 @@ GET  /api/posts                    목록 (최신순, ?tag= ?movie_id= 로 거�
 GET  /api/posts/<id>               상세 (본문, 댓글)
 POST /api/posts                    작성
 POST /api/posts/<id>/comments      댓글 작성
+
+글이나 댓글을 저장하면 그 게시글의 RAG 색인도 바로 갱신한다(rag.index.index_post_safely).
+색인이 실패해도 저장은 성공으로 응답하고, 실패는 logs/rag_index.jsonl에 남는다.
 """
 from datetime import datetime
 
@@ -12,6 +15,7 @@ from pymongo import DESCENDING
 
 from api.errors import ApiError
 from db import parse_object_id, post_detail, post_summary, posts_collection
+from rag.index import index_post_safely
 
 bp = Blueprint("posts", __name__, url_prefix="/api/posts")
 
@@ -143,6 +147,7 @@ def create_post():
 
     result = posts_collection().insert_one(doc)
     doc["_id"] = result.inserted_id
+    index_post_safely(result.inserted_id)
     return jsonify(post_detail(doc)), 201
 
 
@@ -157,4 +162,5 @@ def add_comment(post_id):
     }
     posts_collection().update_one({"_id": doc["_id"]}, {"$push": {"comments": comment}})
     doc["comments"] = doc.get("comments", []) + [comment]
+    index_post_safely(doc["_id"])
     return jsonify(post_detail(doc)), 201

@@ -11,10 +11,10 @@
 | DB | MongoDB (로컬 설치, `mongodb://localhost:27017`) | 댓글을 게시글 문서 안에 넣는 구조가 과제 예시 JSON과 같음 |
 | Python | 3.12 (`py -3.12`로 가상환경 생성) | 기본 `python`은 MSYS2 버전이라 chromadb 같은 패키지 설치가 어려움 |
 | 벡터 저장소 | Chroma | chunk, 임베딩, 메타데이터 저장 |
-| LLM | Gemini API (Google AI Studio 키), 채팅 모델 `gemini-3.5-flash` | 채팅, 임베딩, function calling을 키 하나로 처리. 모델은 `.env`의 `GEMINI_MODEL`로 바꿀 수 있다 |
-| 임베딩 | Gemini 임베딩 모델 | 한국어 지원. Chroma 기본 모델(영어 중심)은 쓰지 않음 |
+| LLM (채팅) | **Groq 기본, Gemini 예비** | 둘 다 무료 등급. Groq는 하루 약 1,000회(모델당), Gemini는 모델당 하루 20회라 Groq를 기본으로 쓰고, Groq가 실패하거나 한도에 걸리면 Gemini로 넘어간다. 모델은 `.env`의 `GROQ_MODEL`, `GEMINI_MODEL`로 바꿀 수 있다 |
+| 임베딩 | Gemini `gemini-embedding-001` (3072차원) | Groq는 임베딩을 제공하지 않는다. Chroma 기본 모델(영어 중심)은 쓰지 않고 벡터를 직접 넣는다 |
 | MCP | 공식 Python SDK(FastMCP) 서버 | 별도 프로세스로 실행 |
-| Agent | Gemini function calling | Agent가 MCP 클라이언트로 서버에 붙어 `list_tools` 결과를 function 선언으로 넘김 |
+| Agent | LLM function calling (Groq 기본, Gemini 예비) | Agent가 MCP 클라이언트로 서버에 붙어 `list_tools` 결과를 function 선언으로 넘김 |
 | Seed 데이터 | LLM으로 생성(30개 이상) | 생성 조건은 5절 참고 |
 
 ### 영화(TMDB) 기능 범위
@@ -44,17 +44,26 @@
 
 ### 아직 정하지 않은 것
 
-- 임베딩 모델 (키로 쓸 수 있는 것: `gemini-embedding-001`, `gemini-embedding-2`)
-- 새 글이나 댓글이 저장될 때 Chroma를 언제 갱신할지 (저장 즉시 / 수동 재색인)
-- Gemini 무료 등급을 계속 쓸지, 결제를 연결할지 (아래 참고)
+- (Day 2에서 임베딩 모델과 색인 갱신 시점을 정했다. 9절 참고)
 
-### Gemini 무료 등급 한도 (2026-12-11 확인)
+### 무료 LLM 한도와 대응 (2026-12-11 확인, 무료로만 쓰기로 결정)
 
-- 지금 키는 무료 등급이다. Gemini 앱 구독과 API 결제는 별개다.
+- 채팅은 Groq를 기본으로 쓴다. 검색 기준 무료 한도는 모델당 분당 30회, 하루 1,000회 정도다(정확한 값은 Groq 콘솔에서 확인).
+- Groq의 오픈 모델은 한국어 품질이 Gemini보다 떨어질 수 있으므로 Day 2에 같은 질문으로 비교해 본다.
+- 지금 Gemini 키는 무료 등급이다. Gemini 앱 구독과 API 결제는 별개다.
 - 생성 요청은 **모델마다 하루 20회**로 제한된다. 한도를 넘으면 429 오류가 나고 다음 날 풀린다.
 - 모델마다 한도가 따로라서, 한도에 걸리면 `GEMINI_MODEL`을 다른 모델(예: `gemini-3.7-flash`)로 바꿔 계속할 수 있다.
 - `gemini-2.5-flash`는 새 사용자에게 더 이상 제공되지 않고, 가장 새 모델은 사용량이 몰리면 503 오류가 난다.
-- Agent는 요청 한 번에 Gemini를 여러 번 부르므로, Day 3~5 개발과 시연에서 하루 20회는 금방 찬다.
+- Agent는 요청 한 번에 LLM을 여러 번 부르므로, Gemini만으로는 Day 3~5 개발과 시연에서 하루 20회가 금방 찬다.
+
+무료 등급 안에서 버티기 위한 원칙:
+
+1. **제공자 자동 전환**: `llm.py`(Day 2)에 순서(Groq → Gemini 모델들)를 두고, 429나 503이 나면 다음으로 넘어가게 만든다. 어떤 제공자·모델로 답했는지는 로그에 남긴다.
+2. **개발 중 응답 캐시**: 같은 프롬프트에는 저장해 둔 응답을 다시 쓰는 개발용 캐시를 둔다(켜고 끌 수 있게). 화면을 고치며 같은 질문을 반복할 때 호출을 아낀다.
+3. **임베딩은 미리 한 번만**: 게시글 임베딩은 색인할 때 한 번 만들어 Chroma에 저장하고, 질문할 때는 질문 임베딩 1회만 쓴다. 임베딩은 생성 요청과 한도가 따로인지 Day 2에 확인한다.
+4. **Agent 반복 횟수를 작게**: 최대 반복 횟수를 3~4로 둔다. 과제 요구사항(최대 반복 횟수 설정)과도 맞는다.
+5. **테스트에서는 실제 LLM을 부르지 않는다**: tool 검증, 오류 처리, Agent 루프 테스트는 가짜 LLM 응답으로 돌린다.
+6. **시연 준비**: 시연 전날과 당일에는 시연용 모델의 한도를 아껴 두고, 테스트 질문 5개의 실행 결과는 미리 받아 README에 기록해 둔다.
 
 ## 2. 처리할 Agent 요청 유형 (5개)
 
@@ -187,8 +196,11 @@ ai-board-assistant/
 │   └── errors.py        # 오류 응답 형식 {"error": {"code", "message"}}
 ├── db.py                # MongoDB 연결, 게시글 문서 → JSON 변환
 ├── tmdb.py              # TMDB API 호출 모음 (캐시, 오류 처리)
-├── llm.py               # (Day 2) Gemini 호출을 모아 두는 곳 (채팅, 임베딩)
-├── rag/                 # (Day 2~3) 문서 변환, chunk 분할, 색인, 검색
+├── llm.py               # LLM 호출을 모아 두는 곳 (Groq → Gemini 자동 전환, 임베딩, 호출 로그, 개발용 캐시)
+├── rag/
+│   ├── documents.py     # 게시글 → chunk (머리글 붙이기, 500자 분할, 100자 겹침)
+│   └── index.py         # 임베딩 → Chroma 저장, 글 단위 갱신, 검색
+├── chroma_data/         # Chroma 색인 파일 (git 제외, --rebuild로 다시 만듦)
 ├── mcp_server/          # (Day 4) FastMCP 서버와 tool 정의
 ├── agent/               # (Day 5) function calling 루프, MCP 클라이언트
 ├── seed/                # generate_seed.py (Gemini로 생성), posts.json, load_seed.py (적재)
@@ -201,7 +213,7 @@ ai-board-assistant/
 └── requirements.txt
 ```
 
-환경 변수: `GEMINI_API_KEY`, `TMDB_API_KEY`, `MONGO_URI`, `MONGO_DB`, `CHROMA_PATH`
+환경 변수: `GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `EMBEDDING_MODEL`, `TMDB_API_KEY`, `MONGO_URI`, `MONGO_DB`, `CHROMA_PATH`, `LLM_CACHE`
 
 TMDB 이용 조건상 README와 화면에 TMDB 출처 표기를 넣는다.
 
@@ -210,7 +222,7 @@ TMDB 이용 조건상 README와 화면에 TMDB 출처 표기를 넣는다.
 | 날짜 | 목표 | 끝날 때 확인할 것 |
 | --- | --- | --- |
 | Day 1 | 게시판 기본 + 영화 기능 A·B + seed 데이터 | 목록, 상세, 작성, 댓글 API와 화면, 영화 검색 연결(A)과 영화 탐색 페이지(B)가 동작하고 seed 30개 이상이 들어가 있다 |
-| Day 2 | Gemini 연결, RAG 준비 | 단순 호출이 되고, 게시글이 chunk와 임베딩으로 Chroma에 들어간다 |
+| Day 2 | LLM 연결(Groq + Gemini 예비), RAG 준비 | 두 제공자로 단순 호출이 되고 자동 전환이 동작하며, 게시글이 chunk와 임베딩으로 Chroma에 들어간다 |
 | Day 3 | RAG 질의응답 | `/api/rag/ask`가 출처 있는 답변을 주고, 근거가 부족하면 그렇다고 답한다 |
 | Day 4 | MCP 서버 | 필수 8개 tool이 로컬 스크립트로 호출되고, 검증/오류/로그가 동작한다 |
 | Day 5 | Agent와 통합 시나리오 + 기능 C | 글쓰기 화면의 "AI로 점검" 버튼으로 통합 시나리오가 끝까지 돌고, 두 번째 시연(상영작 반응 종합)도 동작한다 |
@@ -254,3 +266,39 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 - [x] 5절 조건으로 Gemini에게 생성 → `seed/posts.json` (게시글 33개, 댓글 105개, 최근 7일 글 8개, 800자 이상 긴 글 4개)
 - [x] 생성 결과 검토: 최신작 글의 사실 정보(감독, 출연, 러닝타임)를 TMDB와 대조. 줄거리를 지어낸 문장 1곳은 직접 고침
 - [x] `load_seed.py`로 DB에 적재하고 브라우저에서 확인
+
+## 9. Day 2 결과 (2026-12-11)
+
+**LLM 연결 (`llm.py`)**
+- [x] Groq와 Gemini를 같은 코드(OpenAI 방식 API)로 부른다. 주소와 키만 다르다.
+- [x] 호출 순서: Groq `gpt-oss-120b` → Groq `gpt-oss-20b` → Gemini `3.5-flash` → `3.7-flash` → `3.5-flash-lite`
+- [x] 429(한도 초과)를 받은 모델은 5분 동안 건너뛰고, 모두 실패하면 제공자별 실패 이유를 담은 `LLMError`를 던진다(Agent의 "실패 이유 반영"에 쓴다).
+- [x] 모든 호출을 `logs/llm_calls.jsonl`에 기록, `LLM_CACHE=1`이면 같은 요청은 저장된 응답을 쓴다.
+- 모델 비교(같은 한국어 질문, 게시글 2개를 근거로 답하기):
+
+| 모델 | 한국어 답변 | 출처 번호 표시 | tool 호출 | 비고 |
+| --- | --- | --- | --- | --- |
+| Groq gpt-oss-120b | 좋음 | 함 | 됨 | 기본 모델로 선택 |
+| Groq gpt-oss-20b | — | — | 됨 | Groq 안의 예비 |
+| Groq qwen3.8-27b | 좋음 | 함 | 400 오류 | 제외 |
+| Gemini 3.7-flash | — | — | — | 비교 시점에 503(사용량 몰림) |
+
+**RAG 준비 (`rag/`)**
+- [x] 게시글의 제목·영화·태그·본문·댓글을 chunk로 변환. 모든 chunk 앞에 머리글(영화, 제목, 태그)을 붙인다.
+- [x] chunk 크기 500자, 겹침 100자. 본문+댓글이 500자 이하면 통째로 한 chunk.
+  - 근거: seed 본문 중간값 230자, 본문+댓글 중간값 378자, 가장 긴 본문 1,261자
+  - 결과: 게시글 33개 → chunk 56개 (통째 22, 본문 조각 21, 댓글 묶음 13)
+- [x] 임베딩 `gemini-embedding-001`, 50개씩 묶어 한 요청으로 보낸다(전체 색인 = 요청 2번).
+- [x] Chroma에 코사인 거리로 저장. 점수 = 1 - 거리.
+- [x] 새 글·새 댓글 저장 시 그 글의 chunk만 바로 다시 색인. 임베딩을 먼저 만들고 성공하면 교체한다(실패해도 기존 색인 유지, 글 저장은 성공).
+
+**검색 품질 확인 (Day 3에 쓸 내용)**
+- 관련 있는 질문의 최고 점수: 0.75~0.93 / 관계없는 질문(파이썬, 날씨): 0.52~0.54
+  → "근거 부족" 기준선은 **0.65 전후**로 시작해서 Day 3에 조정한다.
+- 같은 글의 chunk가 상위권을 여러 개 차지한다 → Day 3에서는 chunk를 넉넉히(예: 10개) 가져와 **글 단위로 묶은 뒤** 상위 글을 고른다.
+- 통합 시나리오 질문("인셉션 팽이가 멈췄는지 헷갈려요")은 팽이 질문 글들이 0.92 안팎으로 1·2위 → 중복 탐지에 바로 쓸 수 있다.
+
+**남은 것 / 개선 아이디어**
+- Gemini 임베딩의 작업 유형(문서용/질문용 구분)은 OpenAI 방식 API에서는 지정할 수 없어 쓰지 않았다.
+- 게시판 화면에서 색인 실패를 보여 주지는 않는다. 실패는 `logs/rag_index.jsonl`에서 확인하고 `--rebuild`로 맞춘다.
+
