@@ -4,7 +4,7 @@
     .venv\\Scripts\\python -m rag.index --rebuild        # 전체 다시 색인
     .venv\\Scripts\\python -m rag.index "인셉션 결말"     # 검색해 보기
 
-- 임베딩은 llm.embed()로 만든다(Gemini 임베딩 모델). Chroma의 기본 임베딩(영어 중심)은 쓰지 않고,
+- 임베딩은 llm.embed()로 만든다(DeepInfra Qwen3-Embedding-8B, 키가 없으면 Gemini). Chroma의 기본 임베딩(영어 중심)은 쓰지 않고,
   벡터를 직접 넣는다.
 - 거리는 코사인 거리(cosine)를 쓴다. 점수 = 1 - 거리 → 1에 가까울수록 비슷하다.
 - 새 글이나 댓글이 저장되면 그 게시글의 chunk만 지우고 다시 넣는다(index_post).
@@ -91,8 +91,17 @@ def rebuild_index():
     return {"posts": len(posts), "chunks": len(chunks)}
 
 
+def _check_model(col):
+    """색인을 만든 임베딩 모델과 지금 설정이 같은지 확인한다. 다르면 벡터끼리 비교할 수 없다."""
+    indexed_with = (col.metadata or {}).get("embedding_model")
+    if indexed_with and indexed_with != llm.embedding_model():
+        raise RagIndexError(f"색인은 {indexed_with}로 만들었는데 지금 설정은 {llm.embedding_model()}입니다. "
+                            "다시 색인하세요(--rebuild).")
+
+
 def index_post(post_id):
     """게시글 하나의 chunk를 새로 만들어 바꿔 넣는다(새 글, 새 댓글이 생겼을 때)."""
+    _check_model(_collection())
     oid = parse_object_id(post_id)
     doc = posts_collection().find_one({"_id": oid}) if oid else None
     chunks = post_to_chunks(post_detail(doc)) if doc else []
@@ -119,12 +128,9 @@ def search(query, k=5, where=None):
     col = _collection()
     if col.count() == 0:
         raise RagIndexError("색인이 비어 있습니다. 먼저 `python -m rag.index --rebuild`를 실행하세요.")
-    indexed_with = (col.metadata or {}).get("embedding_model")
-    if indexed_with and indexed_with != llm.embedding_model():
-        raise RagIndexError(f"색인은 {indexed_with}로 만들었는데 지금 설정은 {llm.embedding_model()}입니다. "
-                          "다시 색인하세요(--rebuild).")
+    _check_model(col)
 
-    vector = llm.embed([query])[0]
+    vector = llm.embed([query], kind="query")[0]  # 질문용 지시문이 붙는다
     res = col.query(query_embeddings=[vector], n_results=min(k, col.count()), where=where)
     hits = []
     for chunk_id, text, meta, dist in zip(res["ids"][0], res["documents"][0], res["metadatas"][0], res["distances"][0]):

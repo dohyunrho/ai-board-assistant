@@ -1,10 +1,11 @@
 """LLM 호출을 한 곳에 모은다.
 
-- 채팅: Groq를 먼저 부르고, 실패하거나 한도에 걸리면 Gemini 모델들로 차례대로 넘어간다.
-  Groq와 Gemini 모두 OpenAI 방식 API(chat.completions)를 지원해서, 주소와 키만 바꿔
+- 채팅: DeepInfra(유료, 기본) → Groq(무료) → Gemini(무료) 순서로 부르고,
+  실패하거나 한도에 걸리면 다음 모델로 넘어간다. 키가 없는 제공자는 건너뛴다.
+  세 곳 모두 OpenAI 방식 API(chat.completions)를 지원해서, 주소와 키만 바꿔
   같은 코드로 부른다. tool 호출(function calling) 형식도 같아서 Day 5 Agent에서도 그대로 쓴다.
-- 임베딩: Gemini 임베딩 모델 하나만 쓴다(Groq는 임베딩이 없다).
-  임베딩은 색인과 검색에 같은 모델을 써야 하므로 다른 모델로 넘어가지 않는다.
+- 임베딩: 한 모델만 쓴다. DeepInfra 키가 있으면 Qwen3-Embedding-8B, 없으면 Gemini 임베딩.
+  임베딩은 색인과 검색에 같은 모델을 써야 하므로 실패해도 다른 모델로 넘어가지 않는다.
 - 모든 호출은 logs/llm_calls.jsonl에 한 줄씩 남긴다(제공자, 모델, 성공 여부, 걸린 시간).
 - LLM_CACHE=1이면 같은 요청에 저장해 둔 응답을 다시 쓴다(개발 중 무료 한도 아끼기).
 
@@ -26,15 +27,25 @@ LOG_DIR = ROOT / "logs"
 CALL_LOG = LOG_DIR / "llm_calls.jsonl"
 CACHE_DIR = LOG_DIR / "llm_cache"
 
+DEEPINFRA_BASE_URL = "https://api.deepinfra.com/v1/openai"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
+# 2026-12-11 비교(근거 답변, 근거 없음, 여러 글 정리, 중복 판단 JSON, tool 선택):
+# - DeepSeek-V4.1-Flash-1017: 출처 표시가 가장 정확하고 답이 간결했다 → 기본
+# - DeepSeek-V4-Flash: 거의 비슷하고 가장 싸다 → DeepInfra 안의 예비
+# - DeepSeek-V4.1-Flash: 질문과 관계없는 글까지 끌어와 답이 어색한 경우가 있었다
+# - Qwen3.8-Flash: 느리고(2~7초) 답에 중국어 글자가 섞였다
+# 둘 다 실패하면 다른 회사 모델인 Groq gpt-oss로 넘어간다.
+DEFAULT_DEEPINFRA_MODELS = ["deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek-ai/DeepSeek-V4-Flash"]
 # 2026-12-11 비교: gpt-oss-120b가 한국어 답변·출처 표시·tool 호출 모두 안정적이었다.
 # qwen3.8-27b는 tool 호출에서 400 오류가 나서 넣지 않았다.
 DEFAULT_GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 # Gemini 무료 등급은 모델마다 하루 한도가 따로 있어서, 예비 모델을 여러 개 둔다.
 DEFAULT_GEMINI_MODELS = ["gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite"]
-DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+DEFAULT_EMBEDDING_MODELS = {"deepinfra": "Qwen/Qwen3-Embedding-8B", "gemini": "gemini-embedding-001"}
+# Qwen3 임베딩은 "질문" 쪽에만 할 일을 적은 지시문을 붙이면 검색이 더 정확해진다(문서 쪽에는 붙이지 않는다).
+QUERY_INSTRUCTION = "Given a question about movies, retrieve relevant posts from a Korean movie discussion board"
 
 REQUEST_TIMEOUT = 30          # 초
 RATE_LIMIT_COOLDOWN = 300     # 429를 받은 모델은 5분 동안 건너뛴다
@@ -52,7 +63,7 @@ class LLMError(Exception):
 
 @dataclass
 class Provider:
-    name: str      # "groq" 또는 "gemini"
+    name: str      # "deepinfra", "groq", "gemini"
     model: str
     base_url: str
     api_key: str
@@ -102,6 +113,11 @@ def available_providers():
         return ([first] if first else []) + [m for m in defaults if m != first]
 
     providers = []
+    deepinfra_key = os.getenv("DEEPINFRA_API_KEY", "").strip()
+    if deepinfra_key:
+        providers += [Provider("deepinfra", m, DEEPINFRA_BASE_URL, deepinfra_key)
+                      for m in models("DEEPINFRA_MODEL", DEFAULT_DEEPINFRA_MODELS)]
+
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     if groq_key:
         providers += [Provider("groq", m, GROQ_BASE_URL, groq_key)
@@ -169,7 +185,8 @@ def chat(messages, tools=None, tool_choice=None, temperature=0.3, json_mode=Fals
     """
     providers = providers if providers is not None else available_providers()
     if not providers:
-        raise LLMError("사용할 수 있는 LLM이 없습니다. .env에 GROQ_API_KEY나 GEMINI_API_KEY를 넣어 주세요.")
+        raise LLMError("사용할 수 있는 LLM이 없습니다. .env에 DEEPINFRA_API_KEY, GROQ_API_KEY, "
+                       "GEMINI_API_KEY 중 하나를 넣어 주세요.")
 
     params = {"messages": messages, "temperature": temperature}
     if tools:
@@ -232,16 +249,43 @@ def ask(prompt, system=None, **kwargs):
 
 # ---------- 임베딩 ----------
 
-def embedding_model():
-    return os.getenv("EMBEDDING_MODEL", "").strip() or DEFAULT_EMBEDDING_MODEL
-
-
-def embed(texts, retries=3):
-    """문장 목록을 벡터 목록으로 바꾼다. 여러 문장을 한 요청에 묶어 보내서 호출 수를 줄인다."""
-    key = os.getenv("GEMINI_API_KEY", "").strip()
+def embedding_provider():
+    """임베딩에 쓸 제공자. EMBEDDING_PROVIDER로 고를 수 있고, 비우면 DeepInfra 키가 있으면 DeepInfra."""
+    name = os.getenv("EMBEDDING_PROVIDER", "").strip().lower()
+    if not name:
+        name = "deepinfra" if os.getenv("DEEPINFRA_API_KEY", "").strip() else "gemini"
+    if name not in DEFAULT_EMBEDDING_MODELS:
+        raise LLMError(f"EMBEDDING_PROVIDER는 deepinfra나 gemini여야 합니다 (지금 값: {name})")
+    key_name = "DEEPINFRA_API_KEY" if name == "deepinfra" else "GEMINI_API_KEY"
+    key = os.getenv(key_name, "").strip()
     if not key:
-        raise LLMError("임베딩에 쓸 GEMINI_API_KEY가 없습니다.")
-    provider = Provider("gemini", embedding_model(), GEMINI_BASE_URL, key)
+        raise LLMError(f"임베딩에 쓸 {key_name}가 없습니다.")
+    model = os.getenv("EMBEDDING_MODEL", "").strip() or DEFAULT_EMBEDDING_MODELS[name]
+    base_url = DEEPINFRA_BASE_URL if name == "deepinfra" else GEMINI_BASE_URL
+    return Provider(name, model, base_url, key)
+
+
+def embedding_model():
+    """색인에 기록하는 임베딩 모델 이름. 키가 없어도 이름은 알 수 있게 한다."""
+    try:
+        return embedding_provider().model
+    except LLMError:
+        return os.getenv("EMBEDDING_MODEL", "").strip() or "(설정 없음)"
+
+
+def _prepare(texts, kind, model):
+    if kind == "query" and "qwen3-embedding" in model.lower():
+        return [f"Instruct: {QUERY_INSTRUCTION}\nQuery: {t}" for t in texts]
+    return list(texts)
+
+
+def embed(texts, kind="document", retries=3):
+    """문장 목록을 벡터 목록으로 바꾼다. 여러 문장을 한 요청에 묶어 보내서 호출 수를 줄인다.
+
+    kind: "document"(색인할 게시글 chunk) 또는 "query"(검색 질문).
+    """
+    provider = embedding_provider()
+    texts = _prepare(texts, kind, provider.model)
 
     vectors = []
     for start in range(0, len(texts), EMBED_BATCH_SIZE):
@@ -249,26 +293,27 @@ def embed(texts, retries=3):
         for attempt in range(retries):
             started = time.time()
             try:
-                resp = _client(provider).embeddings.create(model=provider.model, input=batch)
+                resp = _client(provider).embeddings.create(model=provider.model, input=batch,
+                                                           encoding_format="float")
                 break
             except (openai.RateLimitError, openai.APITimeoutError, openai.APIConnectionError,
                     openai.InternalServerError) as err:
                 reason = _short_error(err)
-                _log({"kind": "embed", "provider": "gemini", "model": provider.model, "ok": False,
+                _log({"kind": "embed", "provider": provider.name, "model": provider.model, "ok": False,
                       "error": reason, "count": len(batch), "detail": str(err)[:300]})
                 if attempt == retries - 1:
                     raise LLMError(f"임베딩 실패: {reason}", [{"provider": provider.label, "error": reason}])
                 time.sleep(5 * (attempt + 1))
             except openai.APIStatusError as err:
                 reason = _short_error(err)
-                _log({"kind": "embed", "provider": "gemini", "model": provider.model, "ok": False,
+                _log({"kind": "embed", "provider": provider.name, "model": provider.model, "ok": False,
                       "error": reason, "count": len(batch), "detail": str(err)[:300]})
                 raise LLMError(f"임베딩 실패: {reason}", [{"provider": provider.label, "error": reason}])
         # Gemini는 index 값을 비워서 돌려주는 경우가 있어서, 보낸 순서 그대로 받는다고 보고 쓴다.
         if len(resp.data) != len(batch):
             raise LLMError(f"임베딩 개수가 맞지 않습니다 (보냄 {len(batch)}, 받음 {len(resp.data)})")
         vectors += [d.embedding for d in resp.data]
-        _log({"kind": "embed", "provider": "gemini", "model": provider.model, "ok": True,
+        _log({"kind": "embed", "provider": provider.name, "model": provider.model, "ok": True,
               "count": len(batch), "latency_ms": int((time.time() - started) * 1000)})
     return vectors
 
@@ -287,4 +332,4 @@ if __name__ == "__main__":
             print(f"[{p.label}]\n{r.text.strip()}\n")
         except LLMError as err:
             print(f"[{p.label}] 실패: {err}\n")
-    print("임베딩:", len(embed(["연결 확인"])[0]), "차원")
+    print(f"임베딩: {embedding_provider().label}, {len(embed(['연결 확인'])[0])}차원")
