@@ -1,17 +1,29 @@
 """게시글·댓글 API.
 
-GET  /api/posts                    목록 (최신순, ?tag= ?movie_id= 로 거르기)
-GET  /api/posts/<id>               상세 (본문, 댓글)
-POST /api/posts                    작성
-POST /api/posts/<id>/comments      댓글 작성
+GET    /api/posts                              목록 (최신순, ?tag= ?movie_id= 로 거르기)
+GET    /api/posts/<id>                         상세 (본문, 댓글)
+POST   /api/posts                              작성 (password 필수)
+PATCH  /api/posts/<id>                         수정 (password + 바꿀 필드만)
+DELETE /api/posts/<id>                         삭제 (password)
+POST   /api/posts/<id>/comments                댓글 작성 (password 필수)
+PATCH  /api/posts/<id>/comments/<comment_id>   댓글 수정 (password, body)
+DELETE /api/posts/<id>/comments/<comment_id>   댓글 삭제 (password)
 
-글이나 댓글을 저장하면 그 게시글의 RAG 색인도 바로 갱신한다(rag.index.index_post_safely).
-색인이 실패해도 저장은 성공으로 응답하고, 실패는 logs/rag_index.jsonl에 남는다.
+로그인이 없으므로 글과 댓글마다 비밀번호를 받아 해시로 저장하고, 수정·삭제할 때 맞는지 확인한다.
+.env의 ADMIN_PASSWORD는 모든 글과 댓글을 수정·삭제할 수 있다(비밀번호 없이 넣은 seed 글 관리용).
+
+글이나 댓글이 바뀌면 그 게시글의 RAG 색인도 바로 갱신한다(rag.index.index_post_safely).
+글을 지우면 그 글의 chunk도 색인에서 지운다. 색인이 실패해도 저장·삭제는 성공으로 응답하고,
+실패는 logs/rag_index.jsonl에 남는다.
 """
+import hmac
+import os
 from datetime import datetime
 
+from bson import ObjectId
 from flask import Blueprint, jsonify, request
 from pymongo import DESCENDING
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from api.errors import ApiError
 from db import parse_object_id, post_detail, post_summary, posts_collection
@@ -25,6 +37,8 @@ AUTHOR_MAX = 30
 COMMENT_MAX = 1000
 TAG_MAX_COUNT = 5
 TAG_MAX_LEN = 20
+PASSWORD_MIN = 4
+PASSWORD_MAX = 64
 
 
 # ---------- 입력값 검증 ----------
@@ -99,12 +113,46 @@ def _movie(data):
     return {"tmdb_id": tmdb_id, "title": title.strip()[:TITLE_MAX]}
 
 
+def _new_password(data):
+    """작성할 때 받는 비밀번호. 해시만 저장하고 원문은 어디에도 남기지 않는다."""
+    value = data.get("password")
+    if not isinstance(value, str) or not value:
+        raise ApiError(400, "validation_error", "수정·삭제할 때 쓸 비밀번호를 입력하세요.")
+    if not PASSWORD_MIN <= len(value) <= PASSWORD_MAX:
+        raise ApiError(400, "validation_error", f"비밀번호는 {PASSWORD_MIN}~{PASSWORD_MAX}자로 입력하세요.")
+    return generate_password_hash(value)
+
+
+def _check_password(data, target, what):
+    """수정·삭제 권한 확인. target은 글 문서나 댓글. 맞지 않으면 403."""
+    given = data.get("password")
+    if not isinstance(given, str) or not given:
+        raise ApiError(400, "validation_error", "비밀번호를 입력하세요.")
+
+    admin = os.getenv("ADMIN_PASSWORD", "")
+    if admin and hmac.compare_digest(given.encode(), admin.encode()):  # 길이와 상관없이 같은 시간에 비교
+        return
+    stored = target.get("password_hash")
+    if not stored:
+        raise ApiError(403, "admin_only", f"비밀번호 없이 등록된 {what}입니다. 관리자 비밀번호로만 수정·삭제할 수 있습니다.")
+    if not check_password_hash(stored, given):
+        raise ApiError(403, "wrong_password", "비밀번호가 맞지 않습니다.")
+
+
 def _find_post_or_404(post_id):
     oid = parse_object_id(post_id)
     doc = posts_collection().find_one({"_id": oid}) if oid else None
     if doc is None:
         raise ApiError(404, "post_not_found", "게시글을 찾을 수 없습니다.")
     return doc
+
+
+def _find_comment_or_404(doc, comment_id):
+    oid = parse_object_id(comment_id)
+    for comment in doc.get("comments", []):
+        if oid and comment.get("_id") == oid:
+            return comment
+    raise ApiError(404, "comment_not_found", "댓글을 찾을 수 없습니다.")
 
 
 # ---------- 라우트 ----------
@@ -140,6 +188,7 @@ def create_post():
         "tags": _tags(data),
         "comments": [],
         "created_at": datetime.now(),
+        "password_hash": _new_password(data),
     }
     movie = _movie(data)
     if movie:
@@ -156,11 +205,83 @@ def add_comment(post_id):
     doc = _find_post_or_404(post_id)
     data = _json_body()
     comment = {
+        "_id": ObjectId(),
         "author": _author(data),
         "body": _required_text(data, "body", "댓글", COMMENT_MAX),
         "created_at": datetime.now(),
+        "password_hash": _new_password(data),
     }
     posts_collection().update_one({"_id": doc["_id"]}, {"$push": {"comments": comment}})
     doc["comments"] = doc.get("comments", []) + [comment]
     index_post_safely(doc["_id"])
     return jsonify(post_detail(doc)), 201
+
+
+@bp.patch("/<post_id>")
+def update_post(post_id):
+    """보낸 필드만 바꾼다. movie에 null을 보내면 영화 연결을 뺀다. 작성자와 작성일은 바꾸지 않는다."""
+    doc = _find_post_or_404(post_id)
+    data = _json_body()
+    _check_password(data, doc, "글")
+
+    changes = {}
+    if "title" in data:
+        changes["title"] = _required_text(data, "title", "제목", TITLE_MAX)
+    if "body" in data:
+        changes["body"] = _required_text(data, "body", "본문", BODY_MAX)
+    if "tags" in data:
+        changes["tags"] = _tags(data)
+    unset = {}
+    if "movie" in data:
+        movie = _movie(data)
+        if movie:
+            changes["movie"] = movie
+        else:
+            unset["movie"] = ""
+    if not changes and not unset:
+        raise ApiError(400, "validation_error", "바꿀 내용(title, body, tags, movie 중 하나 이상)을 보내세요.")
+
+    changes["updated_at"] = datetime.now()
+    update = {"$set": changes}
+    if unset:
+        update["$unset"] = unset
+    posts_collection().update_one({"_id": doc["_id"]}, update)
+    index_post_safely(doc["_id"])
+    return jsonify(post_detail(posts_collection().find_one({"_id": doc["_id"]})))
+
+
+@bp.delete("/<post_id>")
+def delete_post(post_id):
+    doc = _find_post_or_404(post_id)
+    _check_password(_json_body(), doc, "글")
+    posts_collection().delete_one({"_id": doc["_id"]})
+    index_post_safely(doc["_id"])  # 글이 없으면 chunk를 지우기만 한다
+    return jsonify({"deleted": str(doc["_id"])})
+
+
+@bp.patch("/<post_id>/comments/<comment_id>")
+def update_comment(post_id, comment_id):
+    doc = _find_post_or_404(post_id)
+    comment = _find_comment_or_404(doc, comment_id)
+    data = _json_body()
+    _check_password(data, comment, "댓글")
+    body = _required_text(data, "body", "댓글", COMMENT_MAX)
+
+    # comments 배열에서 이 댓글 하나만 고른다($[c]가 arrayFilters의 c와 짝).
+    posts_collection().update_one(
+        {"_id": doc["_id"]},
+        {"$set": {"comments.$[c].body": body, "comments.$[c].updated_at": datetime.now()}},
+        array_filters=[{"c._id": comment["_id"]}],
+    )
+    index_post_safely(doc["_id"])
+    return jsonify(post_detail(posts_collection().find_one({"_id": doc["_id"]})))
+
+
+@bp.delete("/<post_id>/comments/<comment_id>")
+def delete_comment(post_id, comment_id):
+    doc = _find_post_or_404(post_id)
+    comment = _find_comment_or_404(doc, comment_id)
+    _check_password(_json_body(), comment, "댓글")
+    posts_collection().update_one({"_id": doc["_id"]}, {"$pull": {"comments": {"_id": comment["_id"]}}})
+    index_post_safely(doc["_id"])
+    return jsonify(post_detail(posts_collection().find_one({"_id": doc["_id"]})))

@@ -34,6 +34,11 @@
       document.getElementById("filter").innerHTML =
         `<span class="tag">#${escapeHtml(tag)}</span> 태그 글만 보는 중 · <a href="/" class="muted">전체 보기</a>`;
     }
+    if (params.get("deleted")) {
+      // 상세 화면에서 글을 지우고 넘어온 경우. 새로 고침해도 다시 뜨지 않게 주소에서 뺀다.
+      showMessage(document.getElementById("filter"), "글을 삭제했습니다.", "info");
+      history.replaceState(null, "", "/");
+    }
 
     async function load() {
       try {

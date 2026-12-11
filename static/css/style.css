@@ -102,7 +102,7 @@ h2 { font-size: 18px; margin: 0 0 12px; }
 .form-row { margin-bottom: 14px; }
 .form-row label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
 .form-row .hint { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
-input[type="text"], textarea {
+input[type="text"], input[type="password"], textarea {
   width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
   font: inherit; font-size: 15px; background: #fff;
 }
@@ -170,4 +170,18 @@ input:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-colo
 .source-list li.uncited { opacity: 0.65; }
 .muted-heading { color: var(--muted); font-size: 15px; }
 .answer-meta { font-size: 12px; margin: 8px 0 0; }
+
+/* 글·댓글 수정과 삭제 */
+.btn.danger { color: #b42318; border-color: #f3c4c0; }
+.btn.danger:hover { background: #fdecec; }
+.password-box { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #fafbfc; font-size: 14px; }
+.password-box .row { display: flex; gap: 8px; align-items: center; }
+.password-box input[type="password"] { max-width: 220px; }
+.password-box textarea { min-height: 80px; }
+.password-box .message { margin: 0; }
+.comment-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.comment-actions { display: flex; gap: 4px; }
+.link-btn { background: none; border: none; padding: 2px 4px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; }
+.link-btn:hover { color: var(--accent); text-decoration: underline; }
+.edited { color: var(--muted); font-size: 12px; }
 

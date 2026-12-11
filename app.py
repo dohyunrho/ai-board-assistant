@@ -12,7 +12,7 @@ from api.errors import register_error_handlers  # noqa: E402
 from api.movies import bp as movies_bp  # noqa: E402
 from api.posts import bp as posts_bp  # noqa: E402
 from api.rag import bp as rag_bp  # noqa: E402
-from db import ensure_indexes  # noqa: E402
+from db import ensure_comment_ids, ensure_indexes  # noqa: E402
 
 PAGES_DIR = "static/pages"
 
@@ -58,4 +58,5 @@ app = create_app()
 
 if __name__ == "__main__":
     ensure_indexes()
+    ensure_comment_ids()  # 예전 댓글에 수정·삭제용 ID 채우기 (이미 있으면 아무것도 안 함)
     app.run(debug=True, port=5000)

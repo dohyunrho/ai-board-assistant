@@ -9,7 +9,7 @@
 <body>
   <header id="site-header"></header>
   <main>
-    <h1 style="margin-bottom:16px">글쓰기</h1>
+    <h1 style="margin-bottom:16px" id="page-title">글쓰기</h1>
     <form id="write-form" class="card" autocomplete="off">
       <div id="status"></div>
 
@@ -33,6 +33,11 @@
       </div>
 
       <div class="form-row">
+        <label for="password" id="password-label">비밀번호 <span class="hint">글을 수정·삭제할 때 필요합니다 (4~64자)</span></label>
+        <input type="password" id="password" minlength="4" maxlength="64" autocomplete="new-password" required>
+      </div>
+
+      <div class="form-row">
         <label for="tags">태그 <span class="hint">쉼표로 구분, 최대 5개 (예: 결말해석, SF)</span></label>
         <input type="text" id="tags">
       </div>
@@ -45,6 +50,7 @@
       <div class="form-actions">
         <!-- Day 5에 Agent(중복 확인, 제목·태그 추천)와 연결한다 -->
         <button type="button" class="btn" id="ai-check" disabled title="AI 기능은 이후 단계에서 연결됩니다">✨ AI로 점검</button>
+        <a class="btn" id="cancel-edit" hidden>취소</a>
         <button type="submit" class="btn primary">저장</button>
       </div>
     </form>
@@ -134,23 +140,49 @@
       document.getElementById("title").value = params.get("title").slice(0, 100);
     }
 
+    // 상세 화면의 "수정"에서 넘어온 경우: 기존 글을 불러와 채운다. 작성자는 바꾸지 않는다.
+    const editId = params.get("edit");
+    async function loadForEdit() {
+      const status = document.getElementById("status");
+      try {
+        const post = await api(`/api/posts/${encodeURIComponent(editId)}`);
+        document.title = "글 수정 · 영화 게시판";
+        document.getElementById("page-title").textContent = "글 수정";
+        document.getElementById("title").value = post.title;
+        document.getElementById("author").value = post.author;
+        document.getElementById("author").disabled = true;
+        document.getElementById("tags").value = post.tags.join(", ");
+        document.getElementById("body").value = post.body;
+        document.getElementById("password-label").innerHTML =
+          `비밀번호 <span class="hint">글을 쓸 때 정한 비밀번호</span>`;
+        setMovie(post.movie || null);
+        const cancel = document.getElementById("cancel-edit");
+        cancel.href = `/posts/${encodeURIComponent(post.id)}`;
+        cancel.hidden = false;
+      } catch (err) {
+        showMessage(status, err.message);
+        document.querySelector("#write-form button[type=submit]").disabled = true;
+      }
+    }
+    if (editId) loadForEdit();
+
     document.getElementById("write-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const status = document.getElementById("status");
       const button = e.submitter;
       status.innerHTML = "";
       button.disabled = true;
+      const fields = {
+        title: document.getElementById("title").value,
+        tags: document.getElementById("tags").value,
+        body: document.getElementById("body").value,
+        movie: selectedMovie,
+        password: document.getElementById("password").value,
+      };
       try {
-        const post = await api("/api/posts", {
-          method: "POST",
-          body: {
-            title: document.getElementById("title").value,
-            author: document.getElementById("author").value,
-            tags: document.getElementById("tags").value,
-            body: document.getElementById("body").value,
-            movie: selectedMovie,
-          },
-        });
+        const post = editId
+          ? await api(`/api/posts/${encodeURIComponent(editId)}`, { method: "PATCH", body: fields })
+          : await api("/api/posts", { method: "POST", body: { ...fields, author: document.getElementById("author").value } });
         location.href = `/posts/${post.id}`;
       } catch (err) {
         showMessage(status, err.message);

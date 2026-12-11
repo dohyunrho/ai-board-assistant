@@ -12,8 +12,23 @@
     <div id="status"></div>
     <div id="content" hidden>
       <article class="card">
-        <h1 id="title"></h1>
+        <div class="page-head" style="margin-bottom:0;align-items:flex-start">
+          <h1 id="title"></h1>
+          <div class="actions">
+            <a class="btn" id="edit-link">수정</a>
+            <button type="button" class="btn danger" id="delete-toggle">삭제</button>
+          </div>
+        </div>
         <div class="post-meta" id="meta"></div>
+        <form id="delete-form" class="password-box" hidden>
+          <span>글을 지우려면 작성할 때 정한 비밀번호를 입력하세요. 지운 글은 되돌릴 수 없습니다.</span>
+          <div class="row">
+            <input type="password" id="delete-password" placeholder="비밀번호" autocomplete="off" required>
+            <button type="submit" class="btn danger">삭제</button>
+            <button type="button" class="btn" id="delete-cancel">취소</button>
+          </div>
+          <div id="delete-status"></div>
+        </form>
         <div id="movie-card" style="margin-top:16px"></div>
         <div class="post-body" id="body"></div>
         <div id="tags"></div>
@@ -34,6 +49,7 @@
           <div id="comment-status"></div>
           <div class="row">
             <input type="text" id="comment-author" placeholder="작성자 (비우면 익명)" maxlength="30">
+            <input type="password" id="comment-password" placeholder="비밀번호 (수정·삭제용)" maxlength="64" autocomplete="new-password">
           </div>
           <textarea id="comment-body" placeholder="댓글을 입력하세요" maxlength="1000"></textarea>
           <div class="form-actions" style="margin-top:8px">
@@ -52,16 +68,64 @@
     const postId = location.pathname.split("/").pop();
     const status = document.getElementById("status");
 
-    function renderComments(comments) {
-      document.getElementById("comment-count").textContent = comments.length;
-      document.getElementById("comments").innerHTML = comments.length
-        ? comments.map((c) => `
-            <div class="comment">
-              <span class="who">${escapeHtml(c.author)}</span><span class="when">${formatDate(c.created_at)}</span>
+    const edited = (item) => (item.updated_at ? ` <span class="edited">(수정됨 ${formatDate(item.updated_at)})</span>` : "");
+    let comments = [];
+
+    function renderComments(list) {
+      comments = list;
+      document.getElementById("comment-count").textContent = list.length;
+      document.getElementById("comments").innerHTML = list.length
+        ? list.map((c) => `
+            <div class="comment" data-id="${escapeHtml(c.id || "")}">
+              <div class="comment-head">
+                <span><span class="who">${escapeHtml(c.author)}</span><span class="when">${formatDate(c.created_at)}${edited(c)}</span></span>
+                ${c.id ? `<span class="comment-actions">
+                  <button type="button" class="link-btn" data-action="edit">수정</button>
+                  <button type="button" class="link-btn" data-action="delete">삭제</button>
+                </span>` : ""}
+              </div>
               <p>${escapeHtml(c.body)}</p>
+              <div class="comment-editor"></div>
             </div>`).join("")
         : `<p class="muted">첫 댓글을 남겨 보세요.</p>`;
     }
+
+    // 댓글의 수정/삭제를 누르면 그 댓글 아래에 비밀번호 입력 칸을 연다.
+    document.getElementById("comments").addEventListener("click", (e) => {
+      const button = e.target.closest("[data-action]");
+      if (!button) return;
+      const box = button.closest(".comment");
+      const comment = comments.find((c) => c.id === box.dataset.id);
+      const editor = box.querySelector(".comment-editor");
+      const isEdit = button.dataset.action === "edit";
+      editor.innerHTML = `
+        <form class="password-box">
+          ${isEdit ? `<textarea name="body" maxlength="1000" required></textarea>` : `<span>이 댓글을 지울까요? 되돌릴 수 없습니다.</span>`}
+          <div class="row">
+            <input type="password" name="password" placeholder="댓글 비밀번호" autocomplete="off" required>
+            <button type="submit" class="btn ${isEdit ? "primary" : "danger"}">${isEdit ? "저장" : "삭제"}</button>
+            <button type="button" class="btn" data-cancel>취소</button>
+          </div>
+          <div class="editor-status"></div>
+        </form>`;
+      const form = editor.querySelector("form");
+      if (isEdit) form.body.value = comment.body; // 값은 textContent처럼 들어가므로 이스케이프가 필요 없다
+      form.password.focus();
+      form.querySelector("[data-cancel]").onclick = () => (editor.innerHTML = "");
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        ev.submitter.disabled = true;
+        try {
+          const body = { password: form.password.value };
+          if (isEdit) body.body = form.body.value;
+          const post = await api(`/api/posts/${postId}/comments/${comment.id}`, { method: isEdit ? "PATCH" : "DELETE", body });
+          renderComments(post.comments);
+        } catch (err) {
+          showMessage(form.querySelector(".editor-status"), err.message);
+          ev.submitter.disabled = false;
+        }
+      };
+    });
 
     async function renderMovieCard(movie) {
       const box = document.getElementById("movie-card");
@@ -90,7 +154,8 @@
         document.title = `${post.title} · 영화 게시판`;
         document.getElementById("title").textContent = post.title;
         document.getElementById("meta").innerHTML =
-          `<span>${escapeHtml(post.author)}</span><span>${formatDate(post.created_at)}</span>`;
+          `<span>${escapeHtml(post.author)}</span><span>${formatDate(post.created_at)}${edited(post)}</span>`;
+        document.getElementById("edit-link").href = `/write?edit=${encodeURIComponent(post.id)}`;
         document.getElementById("body").textContent = post.body;
         document.getElementById("tags").innerHTML = tagChips(post.tags);
         renderComments(post.comments);
@@ -113,14 +178,35 @@
           body: {
             author: document.getElementById("comment-author").value,
             body: document.getElementById("comment-body").value,
+            password: document.getElementById("comment-password").value,
           },
         });
         renderComments(post.comments);
         document.getElementById("comment-body").value = "";
+        document.getElementById("comment-password").value = "";
       } catch (err) {
         showMessage(commentStatus, err.message);
       } finally {
         button.disabled = false;
+      }
+    });
+
+    // 글 삭제: 비밀번호 칸을 열고, 맞으면 목록으로 돌아간다.
+    const deleteForm = document.getElementById("delete-form");
+    document.getElementById("delete-toggle").onclick = () => {
+      deleteForm.hidden = false;
+      document.getElementById("delete-password").focus();
+    };
+    document.getElementById("delete-cancel").onclick = () => (deleteForm.hidden = true);
+    deleteForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      e.submitter.disabled = true;
+      try {
+        await api(`/api/posts/${postId}`, { method: "DELETE", body: { password: document.getElementById("delete-password").value } });
+        location.href = "/?deleted=1";
+      } catch (err) {
+        showMessage(document.getElementById("delete-status"), err.message);
+        e.submitter.disabled = false;
       }
     });
 

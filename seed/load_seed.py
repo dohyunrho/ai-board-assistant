@@ -30,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from bson import ObjectId  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
@@ -102,6 +103,7 @@ def to_document(item, index, now):
         cwhere = f"{where}의 {j + 1}번째 댓글"
         comment_at = created_at + timedelta(minutes=_int(c, "minutes_after", cwhere))
         doc["comments"].append({
+            "_id": ObjectId(),  # 댓글 수정·삭제 때 가리킬 ID
             "author": _text(c, "author", cwhere),
             "body": _text(c, "body", cwhere),
             "created_at": min(comment_at, now),
