@@ -50,13 +50,12 @@
 | `POST /api/rag/ask` | 질문 → 관련 게시글 검색 → 출처 있는 답변. 근거가 부족하면 그렇다고 답한다 | Day 3 |
 | `POST /api/agent/run` | 자연어 요청을 받아 Agent 실행. 응답에 요청 유형, 최종 답변, 사용한 tool 목록을 담는다 | Day 5 |
 | 글쓰기 화면 "AI로 점검" 버튼 | 작성 중인 제목·본문으로 `/api/agent/run`을 불러 통합 시나리오 실행 | Day 5 |
-| 상세 화면 "AI 요약" 버튼 | `summarize_thread`로 해당 게시글의 댓글 흐름 요약 (호출 경로는 아래 "아직 정하지 않은 것" 참고) | Day 5 |
+| 상세 화면 "AI 요약" 버튼 | 보고 있는 글 ID와 함께 `/api/agent/run`을 불러 댓글 흐름 요약(Agent가 `summarize_thread` 사용) | Day 5 |
 
 ### 아직 정하지 않은 것
 
 - (Day 2에서 임베딩 모델과 색인 갱신 시점을 정했다. 9절 참고)
-- AI 도우미 화면은 Day 3에 `/api/rag/ask`만 부르게 만들었다. Day 5에 같은 화면에서 Agent도 쓸 수 있게 할지(예: RAG / Agent 선택)는 Day 5에 정한다.
-- "AI 요약" 버튼이 `summarize_thread` tool을 직접 부를지, `/api/agent/run`을 거칠지는 Day 5에 정한다.
+- (Day 5에 정함) AI 도우미 화면은 "게시글 근거 답변(RAG) / Agent" 선택을 둔다. "AI 요약" 버튼은 `/api/agent/run`을 거친다(글 ID를 함께 넘겨 Agent가 `summarize_thread`를 고르게 하고, 사용한 tool과 실행 과정을 같은 모양으로 보여 주기 위해). 13절 참고
 
 ### LLM 한도와 대응 (2026-12-11 확인)
 
@@ -119,12 +118,13 @@
 
 Agent 흐름: `get_now_playing`으로 상영작 목록 조회 → 상영작마다 `search_posts`로 게시글과 댓글 조회 → 글 수와 반응을 종합해 답변. 외부 API와 게시판 데이터를 순서대로 섞어 쓰는 장면이라, Agent가 여러 단계를 거쳐 결과를 만드는 과정을 보여 주기 좋다. TMDB 호출이 실패하면 실패 이유를 답변에 넣는 시연도 이 시나리오로 한다.
 
-## 3. MCP tool (필수 8개 + 선택 1개)
+## 3. MCP tool (필수 8개 + RAG tool 1개 + 선택 1개)
 
 | Tool | 역할 |
 | --- | --- |
 | `search_posts` | 키워드, 태그, 기간으로 게시글 검색 |
 | `get_post` | 게시글 ID로 본문과 댓글 조회 |
+| `ask_board` | (Day 5 추가) 게시글을 근거로 답하기. Day 3 RAG를 Agent가 tool로 쓰게 한 것 |
 | `summarize_thread` | 게시글과 댓글 요약 |
 | `suggest_tags` | 제목과 본문을 보고 태그 추천 |
 | `detect_duplicate` | 새 글과 유사한 기존 게시글 탐지 (RAG 검색 재사용) |
@@ -233,7 +233,7 @@ ai-board-assistant/
 │   ├── posts.py         # 게시글·댓글 API, 입력값 검증
 │   ├── movies.py        # 영화 API (TMDB 대신 호출)
 │   ├── rag.py           # POST /api/rag/ask (입력 검증, 오류 응답)
-│   ├── agent.py         # (Day 5) POST /api/agent/run
+│   ├── agent.py         # POST /api/agent/run (입력 검증, 오류 응답)
 │   └── errors.py        # 오류 응답 형식 {"error": {"code", "message"}}
 ├── db.py                # MongoDB 연결, 게시글 문서 → JSON 변환
 ├── tmdb.py              # TMDB API 호출 모음 (캐시, 오류 처리)
@@ -244,21 +244,23 @@ ai-board-assistant/
 │   └── answer.py        # 질문 → 글 단위 묶기 → 기준선 → 근거 기반 프롬프트 → 출처 검증
 ├── chroma_data/         # Chroma 색인 파일 (git 제외, --rebuild로 다시 만듦)
 ├── mcp_server/
-│   ├── server.py        # MCPServer 생성, tool 8개 등록 (python -m mcp_server 로 stdio 실행)
-│   ├── board_tools.py   # 게시판 tool 6개
+│   ├── server.py        # MCPServer 생성, tool 9개 등록 (python -m mcp_server 로 stdio 실행)
+│   ├── board_tools.py   # 게시판 tool 7개 (ask_board 포함)
 │   ├── movie_tools.py   # TMDB tool 2개
 │   ├── common.py        # 오류 형식·변환(@tool_errors), 입력 정리, 호출 로그 middleware
 │   └── client_demo.py   # 확인용 클라이언트: list_tools, tool 호출 결과 출력
-├── agent/               # (Day 5) function calling 루프, MCP 클라이언트
+├── agent/
+│   ├── runner.py        # 요청 분류 → function calling 루프 → 최종 답변, 실행 로그
+│   └── mcp_client.py    # MCP 서버 하나를 띄워 두고 동기 코드에서 쓰는 연결
 ├── seed/                # generate_seed.py (Gemini로 생성), posts.json, load_seed.py (적재)
 ├── static/
 │   ├── pages/           # 화면 HTML 6개 (목록, 상세, 글쓰기, 영화 탐색, 영화 상세, AI 도우미)
-│   ├── js/common.js     # API 호출, HTML 이스케이프, 머리글·바닥글
+│   ├── js/common.js     # API 호출, HTML 이스케이프, 머리글·바닥글, Agent 결과 표시
 │   └── css/style.css
 ├── docs/study/          # Day별 학습 문서 (개념 설명, 스스로 점검 질문)
 ├── notebooks/           # Day별 학습 노트 (dayN_*.ipynb): 그날 구현한 것을 직접 실행하며 확인
-├── tests/               # pytest. tool 검증·오류·로그 (Day 5에 Agent 루프 추가), 가짜 LLM·TMDB, 테스트 전용 DB
-├── logs/                # LLM 호출, 색인, RAG 답변 로그 (Day 4~ tool 호출, Agent 실행 로그) (git 제외)
+├── tests/               # pytest. tool 검증·오류·로그, Agent 루프 규칙, 실제 stdio 연결. 가짜 LLM·TMDB, 테스트 전용 DB
+├── logs/                # LLM 호출, 색인, RAG 답변, tool 호출, Agent 실행, MCP 서버 stderr (git 제외)
 ├── .env.example
 ├── requirements.txt
 ├── pytest.ini
@@ -390,14 +392,14 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 | 프로젝트 소개 | 한 줄만 있음 | 발표 전 |
 | 사용 기술 | 없음 | 언제든 (1절 결정 사항에서 옮김) |
 | 실행 방법과 환경 변수 | 있음 | 단계마다 갱신 |
-| 웹 화면 설명 | 없음 | Day 5 이후 |
-| API 목록 | 없음 | Day 5 이후 |
+| 웹 화면 설명 | AI 화면 3개만 있음 (Agent 절) | 발표 전 (게시판 화면 추가) |
+| API 목록 | Agent API만 있음 | 발표 전 (게시글·영화·RAG API 추가) |
 | 데이터 구조 | 없음 | 언제든 (4절에서 옮김) |
 | RAG 구현 방식 | 있음 (흐름, 기준선 측정, 근거 부족 처리) | Day 3 |
 | MCP tool 목록 | 있음 (tool 표, 검증·오류·로그, 확인 명령) | Day 4 |
-| Agent 처리 흐름 | 없음 | Day 5 |
-| 통합 시나리오 실행 결과 | 없음 | Day 5 |
-| 테스트 질문 5개와 결과 | 없음 | 발표 전 (1절 원칙 6: 미리 실행해 기록) |
+| Agent 처리 흐름 | 있음 (흐름, 유형별 tool, 멈추는 장치, 실패 처리, 로그) | Day 5 |
+| 통합 시나리오 실행 결과 | 있음 (테스트 질문 2번) | Day 5 |
+| 테스트 질문 5개와 결과 | 있음 (2026-12-11 실행, 실패 시연 포함) | 발표 전 다시 실행해 갱신 |
 | 구현하며 배운 점 | 없음 | 발표 전 |
 | 한계점과 개선 아이디어 | 없음 | 발표 전 (9절 "남은 것"처럼 단계마다 쌓인 메모를 모음) |
 
@@ -468,3 +470,40 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 - Agent(동기 Flask)에서 비동기 MCP 클라이언트를 어떻게 부를지: 요청마다 서버 프로세스를 띄울지, 하나를 계속 띄워 둘지.
 - `list_tools`의 `inputSchema`를 LLM function 선언으로 바꾸기. 스키마의 `title` 같은 불필요한 필드는 빼서 토큰을 줄일 수 있다.
 - 선택 tool `get_movie_recommendations`(기능 D)는 시간이 남으면.
+
+## 13. Day 5 결과 (2026-12-11)
+
+**만든 것**
+- [x] `agent/runner.py`: 요청 분류(6유형, JSON 모드) → 유형별 tool 목록으로 function calling 루프 → 최종 답변. 2절 Agent 공통 규칙 6개 모두 구현
+  - 첫 차례 `tool_choice="required"`, 최대 4차례(한 차례 tool 6개), 이름+입력이 같은 호출 차단, 한도에 닿으면 tool 없이 1회 더 불러 답
+  - 사용한 tool·실패 목록은 실행 기록에서 코드가 만들어 답 끝에 붙인다. 로그 `logs/agent_runs.jsonl`
+  - 같은 차례의 tool은 동시에 실행(통합 시나리오 tool 실행 3.6초 → 약 2초)
+- [x] `agent/mcp_client.py`: Flask(동기)에서 MCP(비동기)를 쓰려고 백그라운드 이벤트 루프 + stdio 서버 하나를 계속 띄워 둔다. 끊기면 한 번 다시 연결. 앱이 켜질 때 미리 연결(서버 시작 5초 안팎을 첫 요청이 기다리지 않게). 서버 stderr는 `logs/mcp_server_stderr.log`
+- [x] MCP tool `ask_board`(9번째): Day 3 RAG를 Agent가 쓰도록
+- [x] `POST /api/agent/run` + 화면 3곳: 글쓰기 "✨ AI로 점검"(통합 시나리오), 상세 "✨ AI 요약", AI 도우미의 RAG / Agent 선택
+- [x] `tests/test_agent.py`(가짜 LLM·가짜 MCP로 규칙마다), `tests/test_mcp_connection.py`(실제 stdio 서버). 전체 pytest 59개, 약 10초
+
+**테스트 질문 5개** (README "테스트 질문 5개와 결과"에 답 요약)
+
+| 요청 유형 | tool 흐름 (차례) | LLM | 시간 |
+| --- | --- | --- | --- |
+| 게시판 질문 답변 (곡성 무명 + 감독) | 1: `ask_board` + `get_movie_info` | 3회 | 13.5초 |
+| 중복 글 확인 (통합 시나리오, 인셉션 팽이) | 1: `detect_duplicate` + `suggest_tags` + `create_post_draft` | 3회 | 8.9초 |
+| 글쓰기 보조 (듄 복습 질문 글) | 1: `get_movie_info` ×3 → 2: `create_post_draft` → 3: `suggest_tags` | 5회 | 14.4초 |
+| 댓글 요약 (인셉션 팽이 글) | 1: `search_posts` → 2: `summarize_thread` | 4회 | 8.2초 |
+| 주간 리포트 (기능 C, 상영작 반응) | 1: `get_now_playing` → 2: `search_posts` ×3 | 4회 | 8.1초 |
+| 실패 시연 (TMDB 키 틀림, 기능 C) | 1: `get_now_playing` 실패 → 2: `search_posts(days=7)` | 4회 | 14.2초 |
+
+분류 5/5, 모두 4차례 안에 끝남, 막힌 중복 호출 0. 기능 C의 글·댓글 수는 DB와 대조해 일치.
+
+**바꾼 것 / 알게 된 것**
+- 처음 프롬프트("오류면 입력을 고쳐 다시")로는 TMDB 키 오류에서 `limit`만 바꿔 같은 tool을 다시 부르고 사용자에게 되물었다. 입력 오류와 외부 서비스 오류를 나눠 규칙을 쓰고, 주간 리포트에 "상영작 조회 실패 시 `search_posts(days=7)`"를 넣자 대안으로 답하게 됐다.
+- `search_posts(keyword="인셉션 팽이")`가 0건이라 Agent가 검색을 세 번 했다. 검색어를 한 덩어리로 찾았기 때문. 띄어 쓴 단어가 모두 들어 있는 글을 찾도록 바꿔 한 번에 찾는다. LLM이 쓰는 tool은 LLM이 넣을 법한 입력에 맞춰야 한다.
+- pydantic 스키마의 `"title": "Days"` 이름표는 지우되, `suggest_tags`의 `title` **인자**는 지우면 안 된다(값이 문자열인 `title`만 지움).
+- MCP 서버를 강제로 끝내면 다음 호출에서 3초 안에 다시 연결된다. 다시 연결할 때는 먼저 옛 연결을 완전히 닫아야 했다.
+- Jupyter 커널의 `sys.stderr`는 진짜 파일이 아니라 stdio 서버를 띄우지 못했다(`fileno`). 서버 stderr를 로그 파일로 보내 해결했고, 서버 오류 기록도 남게 됐다.
+
+**남은 것**
+- 해석 오류: TMDB 실패 시연에서 "둠스데이가 댓글 수는 가장 많다"(실제 7 < 9)고 쓴 적이 있다. 숫자는 tool 결과에서 오지만 비교·해석은 LLM이 한다. 화면에 근거 글 링크와 실행 과정을 함께 보여 주는 것으로 대응.
+- 응답 시간 8~15초 대부분이 LLM 호출(분류 1 + 루프 2~3회). 분류를 규칙으로 일부 대신하거나 스트리밍으로 진행 상황을 보여 주는 개선 여지.
+- 선택 tool `get_movie_recommendations`(기능 D), README의 게시판 화면·API 목록·사용 기술·배운 점·한계 정리(발표 전).

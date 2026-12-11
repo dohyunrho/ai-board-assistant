@@ -80,12 +80,15 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 | --- | --- | --- |
 | `search_posts` | keyword, tag, movie_id, days(1~365), limit(1~30) | 조건으로 글 목록 찾기(최신순). 본문은 앞 100자만, 많이 쓰인 태그 5개 |
 | `get_post` | post_id* | 글 하나의 본문과 댓글 전체 |
+| `ask_board` | question*, movie_id | 게시글을 근거로 답하기 (Day 3 RAG). 답, 근거 부족 여부, 출처 글 |
 | `summarize_thread` | post_id* | 글과 댓글 흐름 요약, 주요 의견, 의견이 모였는지 (LLM) |
 | `suggest_tags` | title*, body, max_tags(1~5) | 태그 추천. 게시판에 있는 태그 우선, 기존/새 태그 구분 (LLM) |
 | `detect_duplicate` | title*, body, exclude_post_id | 비슷한 글 찾기. 임베딩 점수 0.80 이상 duplicate, 0.60 이상 related, 그 아래 new |
 | `create_post_draft` | request*, movie_title | 제목·본문·태그 초안 (LLM). 저장하지 않음(`saved: false`) |
 | `get_movie_info` | title*, year | TMDB 영화 정보(줄거리, 장르, 감독, 출연진, 평점)와 우리 게시판 글 수 |
 | `get_now_playing` | limit(1~20) | TMDB 현재 상영작과 작품별 게시판 글 수 |
+
+(9개. `ask_board`는 Day 5에 Agent가 RAG를 쓸 수 있도록 추가했습니다.)
 
 - **입력 검증 두 겹**: 타입·범위·길이는 SDK가 스키마로 막고, 공백만 있는 값·ID 형식·없는 글은 tool 안에서 막습니다.
 - **오류 형식**: 어디서 실패하든 `{"error": {"code", "message"}}` + MCP `isError: true`. 코드는 `validation_error`, `unknown_tool`, `post_not_found`, `movie_not_found`, `tmdb_*`, `llm_unavailable`, `llm_bad_output`, `index_not_ready`, `internal_error`(자세한 내용은 숨김).
@@ -96,10 +99,10 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 .venv\Scripts\python -m mcp_server.client_demo                  # 서버를 띄워 tool 목록과 예시 호출(정상·오류) 출력
 .venv\Scripts\python -m mcp_server.client_demo --list           # tool 목록과 입력 스키마
 .venv\Scripts\python -m mcp_server.client_demo get_post "{\"post_id\": \"...\"}"
-.venv\Scripts\python -m pytest                                  # tool 테스트 (requirements-dev.txt 필요)
+.venv\Scripts\python -m pytest                                  # 전체 테스트 (requirements-dev.txt 필요)
 ```
 
-테스트(`tests/`, 33개)는 LLM·TMDB·검색을 가짜로 바꾸고 테스트 전용 DB(`ai_board_mcptest`)를 썼다가 지웁니다. 키와 네트워크가 없어도 돌아갑니다.
+테스트(`tests/`, 59개)는 LLM·TMDB·검색을 가짜로 바꾸고 테스트 전용 DB(`ai_board_mcptest`)를 썼다가 지웁니다. 키와 네트워크가 없어도 돌아갑니다(MongoDB는 필요).
 
 다른 MCP 앱(예: Claude Desktop)에 붙일 때는 명령을 `<프로젝트>\.venv\Scripts\python.exe`, 인자를 `<프로젝트>\mcp_server\__main__.py`(전체 경로)로 등록하면 됩니다. 어느 폴더에서 띄워도 서버가 스스로 프로젝트 폴더로 이동하고 `.env`를 읽습니다.
 
@@ -109,9 +112,95 @@ seed를 새로 만들 때만 (Gemini 13회 호출):
 .venv\Scripts\python seed\generate_seed.py
 ```
 
+## Agent
+
+`agent/runner.py`의 Agent는 요청을 분류하고, 그 유형에 맞는 MCP tool을 LLM이 골라 부르게 한 뒤, 결과를 종합해 답합니다.
+Flask는 MCP 서버(`mcp_server/__main__.py`)를 stdio 하위 프로세스로 **하나 띄워 두고** 계속 씁니다(`agent/mcp_client.py`, 앱이 켜질 때 미리 연결).
+
+```
+요청 ─▶ ① 분류 (LLM, JSON 모드) → 유형 → 그 유형의 tool 목록과 안내
+     ─▶ ② 루프 (최대 4차례)  LLM ─ tool 요청 ─▶ 검사(형식·허용·중복) ─▶ MCP로 동시에 실행 ─▶ 결과를 대화에 붙임
+                               └ tool 요청 없음 ─▶ 최종 답변
+     ─▶ ③ 4차례를 다 쓰면 tool 없이 "지금까지로 답하라" 1회
+     ─▶ ④ 사용한 tool·실패 목록은 실행 기록에서 코드가 만들어 답 뒤에 붙임 → logs/agent_runs.jsonl
+```
+
+| 요청 유형 | 쓸 수 있는 tool |
+| --- | --- |
+| 게시판 질문 답변 | `ask_board`, `search_posts`, `get_post`, `get_movie_info` |
+| 중복 글 확인 | `detect_duplicate`, `get_post`, `suggest_tags`, `create_post_draft` |
+| 글쓰기 보조 | `create_post_draft`, `suggest_tags`, `get_movie_info`, `detect_duplicate` |
+| 댓글 요약 | `search_posts`, `get_post`, `summarize_thread` |
+| 주간 리포트 | `search_posts`, `get_now_playing`, `get_movie_info` |
+| 기타 | 9개 모두 |
+
+- **최소 1회 tool 호출**: 첫 차례는 `tool_choice="required"`. 그래도 바로 답하면 한 번 더 요청합니다.
+- **최대 반복**: tool을 부를 수 있는 차례 4번, 한 차례에 tool 6개까지. 한도에 닿으면 지금까지의 결과로 답하고 `max_steps`를 실패 목록에 남깁니다.
+- **같은 tool 반복 방지**: tool 이름 + 입력값(키 순서 무시)이 같은 호출은 실행하지 않고 "이미 호출했다"고 LLM에 알립니다. 입력이 다르면 같은 tool도 부릅니다(상영작마다 `search_posts`).
+- **실패 처리**: tool 오류는 LLM에 그대로 보여 주고, 입력 오류면 고쳐 한 번 다시, 외부 서비스 오류(TMDB 등)면 다시 부르지 않고 다른 tool로 할 수 있는 만큼 답합니다. 최종 답변 끝에 `[확인하지 못한 것]`과 `[사용한 tool]`을 코드가 붙입니다.
+- **안전**: Agent가 쓰는 tool은 모두 읽기 전용이라 글을 저장·수정·삭제할 수 없습니다. 게시글 속 지시는 따르지 않도록 프롬프트로 막고, 화면은 답을 HTML 이스케이프한 뒤 마크다운 일부만 표시합니다.
+
+### API
+
+`POST /api/agent/run`
+
+```json
+{"request": "작성 중인 이 글 올려도 될까?", "draft": {"title": "...", "body": "..."}, "post_id": null}
+```
+
+- `request` 1~500자(필수), `draft`는 작성 중인 글(제목 100자, 본문 5,000자, 둘 중 하나는 있어야), `post_id`는 보고 있는 글.
+- 응답: `type`, `type_label`, `answer`(LLM 답), `final_answer`(실패·사용한 tool을 붙인 답), `used_tools`, `failures`, `steps`(차례별 tool 호출 기록), `artifacts`(tool별 마지막 성공 결과), `stopped_reason`, `llm_calls`, `latency_ms`, `run_id`.
+- 오류: 입력이 틀리면 400 `validation_error`, MCP 서버를 띄우지 못하면 503 `mcp_unavailable`. LLM이 전부 실패하면 200에 `status: "failed"`와 이유.
+
+### 화면
+
+| 화면 | 기능 |
+| --- | --- |
+| 글쓰기 `/write` **✨ AI로 점검** (통합 시나리오) | 작성 중인 글로 Agent 실행 → 중복 판정(duplicate/related/new)과 관련 글 링크, 새 글/댓글 제안, 개선된 제목·추천 태그와 [적용] 버튼, 사용한 tool, 실행 과정 |
+| 게시글 `/posts/<id>` **✨ AI 요약** | 보고 있는 글 ID를 넘겨 댓글 흐름 요약 |
+| AI 도우미 `/assistant` | "게시글 근거 답변(RAG)"과 "Agent" 중 선택. Agent는 예시 질문 버튼 제공 (`/assistant?mode=agent`) |
+
+화면의 판정 배지, 관련 글, 제목, 태그는 LLM 답이 아니라 tool 결과(`artifacts`)로 그립니다. [적용]은 입력칸만 바꾸고 저장은 사용자가 직접 합니다.
+
+```powershell
+.venv\Scripts\python -m agent.runner "요즘 상영작 중에 우리 게시판 반응 좋은 거 뭐야?"   # 터미널에서 Agent 실행 (차례별 tool 호출 출력)
+```
+
+### 테스트 질문 5개와 결과
+
+2026-12-11, DeepSeek V4.1 Flash와 TMDB로 실행한 결과입니다(Agent 답은 실행마다 조금씩 달라집니다).
+
+| # | 요청 | 분류 | tool 흐름 (차례) | LLM | 시간 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 곡성에서 무명은 결국 어떤 존재로 보는 사람이 많아? 감독이 누군지도 알려줘 | 게시판 질문 답변 | 1: `ask_board` + `get_movie_info` | 3회 | 13.5초 |
+| 2 | 인셉션 마지막 장면에서 팽이가 계속 도는 건지 멈추는 건지 아직 헷갈립니다. 이 질문을 게시판에 올려도 될까요? | 중복 글 확인 | 1: `detect_duplicate` + `suggest_tags` + `create_post_draft` | 3회 | 8.9초 |
+| 3 | 듄 파트 3 보기 전에 1, 2편 중 뭘 복습하면 좋을지 묻는 글을 쓰고 싶어. 제목이랑 본문, 태그 만들어줘 | 글쓰기 보조 | 1: `get_movie_info` ×3 → 2: `create_post_draft` → 3: `suggest_tags` | 5회 | 14.4초 |
+| 4 | 인셉션 팽이 쓰러진 거 맞냐는 글, 댓글 의견 정리해줘 | 댓글 요약 | 1: `search_posts` → 2: `summarize_thread` | 4회 | 8.2초 |
+| 5 | 요즘 상영작 중에 우리 게시판 반응 좋은 거 뭐야? | 주간 리포트 | 1: `get_now_playing` → 2: `search_posts` ×3 | 4회 | 8.1초 |
+
+결과 요약:
+1. 게시판에서는 무명을 "마을을 지키려는 수호신/토착신"으로 보는 쪽이 많지만 악신·방관자라는 반론도 있어 결론은 하나가 아니라고 답했습니다. 근거로 「곡성 결말 볼 때마다 무명이 진짜 수호신인지 악령인지 헷갈립니다」, 「곡성 인물별 상징과 결말 구조에 대한 개인적인 정리」를 인용했고, 감독 나홍진, 2016-05-12 개봉, 156분, 출연진은 TMDB에서 가져왔습니다.
+2. 판정 **duplicate**(「마지막 장면 팽이 돌아가는 거 꿈인지 현실인지 진짜 모르겠네요」 0.886, 「인셉션 엔딩에서 팽이 쓰러진 거 맞나요?」 0.862). 새 글보다 첫 번째 글에 댓글로 묻기를 권하고, 그래도 쓴다면 쓸 제목 "인셉션 마지막 팽이 장면, 다들 어떻게 해석하시나요?"와 태그 5개(기존 4 + 새 '인셉션')를 냈습니다.
+3. 듄 세 편의 개봉일·러닝타임을 TMDB로 확인한 뒤 초안(제목 "듄 파트 3 보기 전에 1편·2편 중 뭘 복습해야 할까요?", 본문, 태그 5개)을 만들고 "저장되지 않았다"고 알렸습니다.
+4. 키워드로 글을 찾아 댓글 6개를 요약: "현실이다" 쪽 근거(팽이 소리, 마이클 케인 인터뷰 언급, 결혼반지 토템설)가 더 많지만 "꿈이다" 반론도 있어 완전히 결론 나지 않았다고 정리했습니다.
+5. 상영작 10편 중 게시판 글이 있는 3편을 비교해 「헝거게임 50번째 추첨의 날」(글 3·댓글 9, 관람 후기 중심)이 가장 반응이 좋고, 「어벤져스: 둠스데이」(2·7)와 「듄: 파트 3」(2·5)은 개봉 전 기대·예매 글이라고 답했습니다. 글·댓글 수는 DB와 대조해 일치합니다.
+
+**실패 시연**: TMDB 키를 틀리게 넣고 5번을 실행하면 `get_now_playing`이 `tmdb_unauthorized`로 실패 → 다시 부르지 않고 `search_posts(days=7)`로 최근 7일 동향을 답하며, 상영 여부는 확인하지 못했다고 씁니다. 답 끝에는 `[확인하지 못한 것] get_now_playing: TMDB API 키가 올바르지 않습니다.`와 `[사용한 tool] get_now_playing (실패), search_posts`가 붙습니다.
+
+5개 모두 분류가 맞았고 4차례 한도 안에서 끝났으며 막힌 중복 호출은 없었습니다. 설계 이유, 고친 점과 남은 약점은 [Day 5 학습 문서](docs/study/day5_agent.md)에 있습니다.
+
+### 로그
+
+| 파일 | 한 줄 = |
+| --- | --- |
+| `logs/agent_runs.jsonl` | Agent 실행 한 번 (요청, 분류, 차례별 tool 호출, 실패, 사용한 tool, LLM 호출 수, 걸린 시간, 답) |
+| `logs/mcp_tools.jsonl` | MCP tool 호출 한 번 |
+| `logs/llm_calls.jsonl` | LLM 호출 한 번 (제공자, 모델, 토큰, 실패) |
+| `logs/mcp_server_stderr.log` | MCP 서버 프로세스의 경고·오류 출력 |
+
 ## 학습 자료
 
-- **학습 문서** [docs/study/](docs/study/README.md): Day마다 공부할 개념(왜 이렇게 만들었는지)을 정리한 Markdown 문서. Day 5는 예습용으로 먼저 써 두었습니다.
+- **학습 문서** [docs/study/](docs/study/README.md): Day마다 공부할 개념(왜 이렇게 만들었는지)을 정리한 Markdown 문서.
 - **학습 노트북** `notebooks/`: 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북.
 
 ### 학습 노트북 (notebooks/)
@@ -124,6 +213,7 @@ Day마다 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북입
 | [day2_llm_rag.ipynb](notebooks/day2_llm_rag.ipynb) | LLM 자동 전환, tool 호출, 임베딩과 코사인 유사도, chunk 나누기, Chroma 검색 |
 | [day3_rag_answer.ipynb](notebooks/day3_rag_answer.ipynb) | 글 단위 묶기, 기준선 측정, 근거 기반 프롬프트, 출처 검증, 근거 부족 두 갈래, 프롬프트 인젝션 실험, API 오류 응답 |
 | [day4_mcp.ipynb](notebooks/day4_mcp.ipynb) | 함수 → tool 스키마, JSON-RPC를 stdio로 직접 보내기, tool 호출, 입력 검증 두 겹, 외부 실패를 오류 결과로, LLM tool, 호출 로그 |
+| [day5_agent.ipynb](notebooks/day5_agent.ipynb) | MCP 연결과 function 선언, 요청 분류, 가짜 LLM으로 루프 들여다보기, 중복 호출 막기와 최대 반복, 통합 시나리오, 상영작 반응, TMDB 실패 시연, 실행 로그 |
 
 ```powershell
 .venv\Scripts\python -m pip install -r requirements-dev.txt   # 처음 한 번
