@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>영화 탐색 · 영화 게시판</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header id="site-header"></header>
+  <main>
+    <h1 style="margin-bottom:16px">영화 탐색</h1>
+
+    <form id="search-form" class="search-form">
+      <input type="text" id="q" placeholder="영화 제목으로 검색" maxlength="100">
+      <button class="btn primary" type="submit">검색</button>
+    </form>
+
+    <div class="tabs">
+      <button type="button" data-tab="now-playing" class="active">현재 상영작</button>
+      <button type="button" data-tab="upcoming">개봉 예정작</button>
+    </div>
+
+    <div id="status"></div>
+    <div id="grid" class="movie-grid"></div>
+  </main>
+  <footer id="site-footer"></footer>
+
+  <script src="/static/js/common.js"></script>
+  <script>
+    renderLayout("movies");
+
+    const status = document.getElementById("status");
+    const grid = document.getElementById("grid");
+    const tabs = document.querySelectorAll(".tabs button");
+
+    function renderMovies(movies, emptyText) {
+      status.innerHTML = "";
+      if (movies.length === 0) {
+        grid.innerHTML = "";
+        showMessage(status, emptyText, "info");
+        return;
+      }
+      grid.innerHTML = movies.map((m) => `
+        <a class="movie-item" href="/movies/${m.tmdb_id}">
+          <div class="poster">${m.poster_url ? `<img src="${escapeHtml(m.poster_url)}" alt="" loading="lazy">` : "포스터 없음"}</div>
+          <div class="info">
+            <div class="name">${escapeHtml(m.title)}</div>
+            <div class="date">${escapeHtml(m.release_date || "개봉일 미정")}</div>
+          </div>
+        </a>`).join("");
+    }
+
+    async function load(path, emptyText) {
+      grid.innerHTML = "";
+      showMessage(status, "불러오는 중…", "info");
+      try {
+        const { movies } = await api(path);
+        renderMovies(movies, emptyText);
+      } catch (err) {
+        showMessage(status, err.message);
+      }
+    }
+
+    function selectTab(name) {
+      tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+      const empty = name === "upcoming" ? "개봉 예정작이 없습니다." : "현재 상영작이 없습니다.";
+      load(`/api/movies/${name}`, empty);
+    }
+
+    tabs.forEach((t) => (t.onclick = () => selectTab(t.dataset.tab)));
+
+    document.getElementById("search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = document.getElementById("q").value.trim();
+      if (!q) return;
+      tabs.forEach((t) => t.classList.remove("active"));
+      load(`/api/movies/search?q=${encodeURIComponent(q)}`, "검색 결과가 없습니다.");
+    });
+
+    selectTab("now-playing");
+  </script>
+</body>
+</html>

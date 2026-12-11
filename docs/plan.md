@@ -11,7 +11,7 @@
 | DB | MongoDB (로컬 설치, `mongodb://localhost:27017`) | 댓글을 게시글 문서 안에 넣는 구조가 과제 예시 JSON과 같음 |
 | Python | 3.12 (`py -3.12`로 가상환경 생성) | 기본 `python`은 MSYS2 버전이라 chromadb 같은 패키지 설치가 어려움 |
 | 벡터 저장소 | Chroma | chunk, 임베딩, 메타데이터 저장 |
-| LLM | Gemini API (Google AI Studio 키) | 채팅, 임베딩, function calling을 키 하나로 처리 |
+| LLM | Gemini API (Google AI Studio 키), 채팅 모델 `gemini-3.5-flash` | 채팅, 임베딩, function calling을 키 하나로 처리. 모델은 `.env`의 `GEMINI_MODEL`로 바꿀 수 있다 |
 | 임베딩 | Gemini 임베딩 모델 | 한국어 지원. Chroma 기본 모델(영어 중심)은 쓰지 않음 |
 | MCP | 공식 Python SDK(FastMCP) 서버 | 별도 프로세스로 실행 |
 | Agent | Gemini function calling | Agent가 MCP 클라이언트로 서버에 붙어 `list_tools` 결과를 function 선언으로 넘김 |
@@ -44,8 +44,17 @@
 
 ### 아직 정하지 않은 것
 
-- 사용할 Gemini 채팅/임베딩 모델 이름 (AI Studio의 모델 목록에서 확인)
+- 임베딩 모델 (키로 쓸 수 있는 것: `gemini-embedding-001`, `gemini-embedding-2`)
 - 새 글이나 댓글이 저장될 때 Chroma를 언제 갱신할지 (저장 즉시 / 수동 재색인)
+- Gemini 무료 등급을 계속 쓸지, 결제를 연결할지 (아래 참고)
+
+### Gemini 무료 등급 한도 (2026-12-11 확인)
+
+- 지금 키는 무료 등급이다. Gemini 앱 구독과 API 결제는 별개다.
+- 생성 요청은 **모델마다 하루 20회**로 제한된다. 한도를 넘으면 429 오류가 나고 다음 날 풀린다.
+- 모델마다 한도가 따로라서, 한도에 걸리면 `GEMINI_MODEL`을 다른 모델(예: `gemini-3.7-flash`)로 바꿔 계속할 수 있다.
+- `gemini-2.5-flash`는 새 사용자에게 더 이상 제공되지 않고, 가장 새 모델은 사용량이 몰리면 503 오류가 난다.
+- Agent는 요청 한 번에 Gemini를 여러 번 부르므로, Day 3~5 개발과 시연에서 하루 20회는 금방 찬다.
 
 ## 2. 처리할 Agent 요청 유형 (5개)
 
@@ -167,20 +176,27 @@ LLM에게 줄 프롬프트에 아래 조건을 넣는다.
 
 생성 결과는 `seed/posts.json`으로 저장해 커밋한다. 이렇게 하면 다시 만들지 않아도 똑같이 재현할 수 있다.
 
-## 6. 폴더 구조 (안)
+## 6. 폴더 구조
 
 ```text
 ai-board-assistant/
-├── app.py               # Flask 진입점, API 라우트
-├── db.py                # MongoDB 연결
-├── llm.py               # Gemini 호출을 모아 두는 곳 (채팅, 임베딩)
-├── rag/                 # 문서 변환, chunk 분할, 색인, 검색
-├── tmdb.py              # TMDB API 호출 모음
-├── mcp_server/          # FastMCP 서버와 tool 정의
-├── agent/               # function calling 루프, MCP 클라이언트
-├── seed/                # 생성 스크립트, posts.json, DB 적재 스크립트
-├── static/              # HTML, CSS, JS
-├── logs/                # tool 호출 로그, Agent 실행 로그
+├── app.py               # Flask 진입점, 화면 라우트, blueprint 등록
+├── api/
+│   ├── posts.py         # 게시글·댓글 API, 입력값 검증
+│   ├── movies.py        # 영화 API (TMDB 대신 호출)
+│   └── errors.py        # 오류 응답 형식 {"error": {"code", "message"}}
+├── db.py                # MongoDB 연결, 게시글 문서 → JSON 변환
+├── tmdb.py              # TMDB API 호출 모음 (캐시, 오류 처리)
+├── llm.py               # (Day 2) Gemini 호출을 모아 두는 곳 (채팅, 임베딩)
+├── rag/                 # (Day 2~3) 문서 변환, chunk 분할, 색인, 검색
+├── mcp_server/          # (Day 4) FastMCP 서버와 tool 정의
+├── agent/               # (Day 5) function calling 루프, MCP 클라이언트
+├── seed/                # generate_seed.py (Gemini로 생성), posts.json, load_seed.py (적재)
+├── static/
+│   ├── pages/           # 화면 HTML 5개 (목록, 상세, 글쓰기, 영화 탐색, 영화 상세)
+│   ├── js/common.js     # API 호출, HTML 이스케이프, 머리글·바닥글
+│   └── css/style.css
+├── logs/                # tool 호출 로그, Agent 실행 로그 (git 제외)
 ├── .env.example
 └── requirements.txt
 ```
@@ -205,32 +221,36 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 ## 8. Day 1 체크리스트
 
 **환경**
-- [ ] `py -3.12 -m venv .venv`로 가상환경 생성, `requirements.txt` (flask, pymongo, python-dotenv)
+- [x] `py -3.12 -m venv .venv`로 가상환경 생성, `requirements.txt` (flask, pymongo, python-dotenv, requests)
 - [x] MongoDB 로컬 설치 (v8.3.7, Windows 서비스로 실행 중, 27017 포트)
-- [ ] pymongo로 `MONGO_URI=mongodb://localhost:27017` 연결 확인
+- [x] pymongo로 `MONGO_URI=mongodb://localhost:27017` 연결 확인
 - [ ] (선택) DB 내용을 눈으로 확인할 도구로 mongosh나 MongoDB Compass 설치
-- [ ] AI Studio에서 Gemini API 키 발급, `.env`에 저장 (`.env`는 `.gitignore`에 추가)
-- [ ] themoviedb.org 가입 후 API 키 발급, `.env`에 저장
+- [x] `.env.example` 작성, `.env`는 `.gitignore`에 추가
+- [x] AI Studio에서 Gemini API 키 발급, `.env`에 저장
+- [x] themoviedb.org 가입 후 API 키 발급, `.env`에 저장
 - [x] seed에 쓸 작품 고르기 (5절의 12편)
 
 **API**
-- [ ] `GET /api/posts` — 목록 (제목, 작성자, 태그, 작성일, 최신순)
-- [ ] `GET /api/posts/<id>` — 상세 (본문, 댓글). 잘못된 id면 404
-- [ ] `POST /api/posts` — 작성. 제목/본문 비었으면 400. 선택한 영화가 있으면 `movie` 필드도 저장
-- [ ] `POST /api/posts/<id>/comments` — 댓글 작성
-- [ ] ObjectId를 문자열로 바꿔서 응답 (JSON 직렬화 오류 주의)
-- [ ] `tmdb.py` — 검색, 상영작, 개봉 예정작, 영화 상세 함수 + 캐시
-- [ ] `/api/movies/search`, `/api/movies/now-playing`, `/api/movies/upcoming`, `/api/movies/<tmdb_id>`
+- [x] `GET /api/posts` — 목록 (제목, 작성자, 태그, 작성일, 댓글 수, 최신순, `?tag=` `?movie_id=` 거르기)
+- [x] `GET /api/posts/<id>` — 상세 (본문, 댓글). 잘못된 id면 404
+- [x] `POST /api/posts` — 작성. 제목/본문 비었으면 400. 선택한 영화가 있으면 `movie` 필드도 저장
+- [x] `POST /api/posts/<id>/comments` — 댓글 작성
+- [x] ObjectId를 문자열로 바꿔서 응답, 오류는 `{"error": {"code", "message"}}` 형식으로 통일
+- [x] `tmdb.py` — 검색, 상영작, 개봉 예정작, 영화 상세 함수 + 캐시 (가짜 응답으로만 확인)
+- [x] `/api/movies/search`, `/api/movies/now-playing`, `/api/movies/upcoming`, `/api/movies/<tmdb_id>`
+- [x] TMDB 키를 넣고 실제 응답으로 영화 API 확인
 
 **화면**
-- [ ] 목록 화면
-- [ ] 상세 화면 + 댓글 입력 + 영화 정보 카드 + "AI 요약" 버튼 자리 (동작은 나중에)
-- [ ] 작성 화면 + 영화 검색 자동완성(A) + "AI로 점검" 버튼 자리 (동작은 나중에)
-- [ ] 영화 탐색 화면(B) — 현재 상영작 / 개봉 예정작 탭, 검색창, 영화별 게시글 목록, "이 영화로 글쓰기" 버튼
-- [ ] 화면 하단에 TMDB 출처 표기
+- [x] 목록 화면 (태그 누르면 그 태그 글만)
+- [x] 상세 화면 + 댓글 입력 + 영화 정보 카드 + "AI 요약" 버튼 자리 (동작은 나중에)
+- [x] 작성 화면 + 영화 검색 자동완성(A) + "AI로 점검" 버튼 자리 (동작은 나중에)
+- [x] 영화 탐색 화면(B) — 현재 상영작 / 개봉 예정작 탭, 검색창, 영화별 게시글 목록, "이 영화로 글쓰기" 버튼
+- [x] 화면 하단에 TMDB 출처 표기
+- [x] TMDB 키를 넣고 포스터, 자동완성, 영화 탐색 화면 확인
 
 **Seed**
-- [ ] 고른 작품의 정보를 TMDB에서 가져오기 (`tmdb.py`의 첫 사용처)
-- [ ] 5절 조건으로 LLM에게 30개 이상 생성 → `seed/posts.json`
-- [ ] `seed/load_seed.py`로 DB에 적재 (`days_ago` → 실제 날짜 계산)
-- [ ] 브라우저에서 목록과 상세에 seed 글이 보이는지 확인
+- [x] `seed/load_seed.py` — `days_ago`·`time`·`minutes_after`를 실제 날짜로 계산해 적재, 형식 검증, `--reset`
+- [x] 고른 작품의 정보를 TMDB에서 가져오기 (`seed/generate_seed.py`)
+- [x] 5절 조건으로 Gemini에게 생성 → `seed/posts.json` (게시글 33개, 댓글 105개, 최근 7일 글 8개, 800자 이상 긴 글 4개)
+- [x] 생성 결과 검토: 최신작 글의 사실 정보(감독, 출연, 러닝타임)를 TMDB와 대조. 줄거리를 지어낸 문장 1곳은 직접 고침
+- [x] `load_seed.py`로 DB에 적재하고 브라우저에서 확인

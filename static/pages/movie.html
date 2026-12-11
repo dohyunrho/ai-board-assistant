@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>영화 · 영화 게시판</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header id="site-header"></header>
+  <main>
+    <p><a href="/movies" class="muted">← 영화 탐색</a></p>
+    <div id="status"></div>
+    <section class="card" id="movie-info"></section>
+    <section class="card">
+      <div class="page-head">
+        <h2 style="margin:0">이 영화에 관한 게시글 <span id="post-count" class="muted"></span></h2>
+        <a class="btn primary" id="write-link" hidden>이 영화로 글쓰기</a>
+      </div>
+      <ul id="post-list" class="post-list"></ul>
+    </section>
+  </main>
+  <footer id="site-footer"></footer>
+
+  <script src="/static/js/common.js"></script>
+  <script>
+    renderLayout("movies");
+
+    const tmdbId = Number(location.pathname.split("/").pop());
+    const status = document.getElementById("status");
+    const infoBox = document.getElementById("movie-info");
+
+    function renderInfo(m) {
+      document.title = `${m.title} · 영화 게시판`;
+      const rows = [
+        ["개봉일", m.release_date || "미정"],
+        ["장르", m.genres.join(", ") || "-"],
+        ["상영 시간", m.runtime ? `${m.runtime}분` : "-"],
+        ["감독", m.directors.join(", ") || "-"],
+        ["출연", m.cast.join(", ") || "-"],
+        ["평점", m.vote_average ? `${m.vote_average.toFixed(1)} / 10 (TMDB)` : "-"],
+      ];
+      infoBox.innerHTML = `
+        <div class="movie-hero">
+          ${m.poster_url ? `<img src="${escapeHtml(m.poster_url)}" alt="">` : ""}
+          <div>
+            <h1>${escapeHtml(m.title)}</h1>
+            ${m.original_title && m.original_title !== m.title ? `<div class="muted">${escapeHtml(m.original_title)}</div>` : ""}
+            <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl>
+            <p>${escapeHtml(m.overview || "줄거리 정보가 없습니다.")}</p>
+          </div>
+        </div>`;
+    }
+
+    function renderPosts(posts) {
+      document.getElementById("post-count").textContent = posts.length;
+      document.getElementById("post-list").innerHTML = posts.length
+        ? posts.map((p) => `
+            <li>
+              <a class="post-link" href="/posts/${p.id}">
+                <div class="post-title">${escapeHtml(p.title)}${p.comment_count ? `<span class="count">[${p.comment_count}]</span>` : ""}</div>
+                <div class="post-meta"><span>${escapeHtml(p.author)}</span><span>${formatDate(p.created_at)}</span></div>
+              </a>
+            </li>`).join("")
+        : `<li class="muted" style="padding:12px 4px">아직 이 영화에 관한 글이 없습니다.</li>`;
+    }
+
+    async function load() {
+      try {
+        const { movie, tmdb_error, posts } = await api(`/api/movies/${tmdbId}`);
+        if (movie) {
+          renderInfo(movie);
+        } else {
+          infoBox.hidden = true;
+          showMessage(status, `영화 정보를 불러오지 못했습니다: ${tmdb_error.message}`);
+        }
+        renderPosts(posts);
+
+        // 글쓰기 화면에 영화를 미리 선택해서 넘긴다. 제목을 모르면 버튼을 숨긴다.
+        const title = movie?.title || posts[0]?.movie?.title;
+        if (title) {
+          const link = document.getElementById("write-link");
+          link.href = `/write?movie_id=${tmdbId}&movie_title=${encodeURIComponent(title)}`;
+          link.hidden = false;
+        }
+      } catch (err) {
+        showMessage(status, err.message);
+      }
+    }
+
+    load();
+  </script>
+</body>
+</html>

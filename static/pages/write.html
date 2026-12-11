@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>글쓰기 · 영화 게시판</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header id="site-header"></header>
+  <main>
+    <h1 style="margin-bottom:16px">글쓰기</h1>
+    <form id="write-form" class="card" autocomplete="off">
+      <div id="status"></div>
+
+      <div class="form-row">
+        <label for="movie-search">영화 <span class="hint">선택 사항 · 제목을 입력하면 TMDB에서 찾아 줍니다</span></label>
+        <div class="autocomplete">
+          <input type="text" id="movie-search" placeholder="예: 인셉션">
+          <div id="suggestions" class="suggestions" hidden></div>
+        </div>
+        <div id="selected-movie"></div>
+      </div>
+
+      <div class="form-row">
+        <label for="title">제목</label>
+        <input type="text" id="title" maxlength="100" required>
+      </div>
+
+      <div class="form-row">
+        <label for="author">작성자 <span class="hint">비우면 익명</span></label>
+        <input type="text" id="author" maxlength="30">
+      </div>
+
+      <div class="form-row">
+        <label for="tags">태그 <span class="hint">쉼표로 구분, 최대 5개 (예: 결말해석, SF)</span></label>
+        <input type="text" id="tags">
+      </div>
+
+      <div class="form-row">
+        <label for="body">본문</label>
+        <textarea id="body" maxlength="5000" required></textarea>
+      </div>
+
+      <div class="form-actions">
+        <!-- Day 5에 Agent(중복 확인, 제목·태그 추천)와 연결한다 -->
+        <button type="button" class="btn" id="ai-check" disabled title="AI 기능은 이후 단계에서 연결됩니다">✨ AI로 점검</button>
+        <button type="submit" class="btn primary">저장</button>
+      </div>
+    </form>
+  </main>
+  <footer id="site-footer"></footer>
+
+  <script src="/static/js/common.js"></script>
+  <script>
+    renderLayout("write");
+
+    const searchInput = document.getElementById("movie-search");
+    const suggestions = document.getElementById("suggestions");
+    const selectedBox = document.getElementById("selected-movie");
+    let selectedMovie = null; // {tmdb_id, title}
+    let debounceTimer = null;
+    let lastQuery = "";
+
+    function setMovie(movie) {
+      selectedMovie = movie;
+      suggestions.hidden = true;
+      if (!movie) {
+        selectedBox.innerHTML = "";
+        searchInput.hidden = false;
+        searchInput.value = "";
+        return;
+      }
+      searchInput.hidden = true;
+      selectedBox.innerHTML = `
+        <div class="selected-movie">
+          <span class="movie-badge">🎬 ${escapeHtml(movie.title)}</span>
+          <button type="button" class="btn" id="clear-movie">선택 해제</button>
+        </div>`;
+      document.getElementById("clear-movie").onclick = () => setMovie(null);
+    }
+
+    async function searchMovies(q) {
+      lastQuery = q;
+      try {
+        const { movies } = await api(`/api/movies/search?q=${encodeURIComponent(q)}`);
+        if (q !== lastQuery) return; // 더 늦게 입력한 검색어의 결과만 보여 준다
+        suggestions.innerHTML = movies.length
+          ? movies.map((m, i) => `
+              <button type="button" data-index="${i}">
+                ${m.poster_url ? `<img src="${escapeHtml(m.poster_url)}" alt="">` : `<span class="no-poster"></span>`}
+                <span>
+                  <strong>${escapeHtml(m.title)}</strong>
+                  <span class="muted">${escapeHtml((m.release_date || "").slice(0, 4))}</span><br>
+                  <span class="muted">${escapeHtml(m.original_title || "")}</span>
+                </span>
+              </button>`).join("")
+          : `<div class="empty">검색 결과가 없습니다.</div>`;
+        suggestions.querySelectorAll("button").forEach((btn) => {
+          btn.onclick = () => {
+            const m = movies[Number(btn.dataset.index)];
+            setMovie({ tmdb_id: m.tmdb_id, title: m.title });
+          };
+        });
+      } catch (err) {
+        suggestions.innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
+      }
+      suggestions.hidden = false;
+    }
+
+    searchInput.addEventListener("input", () => {
+      clearTimeout(debounceTimer);
+      const q = searchInput.value.trim();
+      if (!q) {
+        suggestions.hidden = true;
+        return;
+      }
+      // 글자를 칠 때마다 부르지 않고, 입력이 0.3초 멈추면 검색한다.
+      debounceTimer = setTimeout(() => searchMovies(q), 300);
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".autocomplete")) suggestions.hidden = true;
+    });
+
+    // 영화 상세 화면의 "이 영화로 글쓰기"에서 넘어온 경우
+    const params = new URLSearchParams(location.search);
+    const presetId = Number(params.get("movie_id"));
+    if (presetId > 0 && params.get("movie_title")) {
+      setMovie({ tmdb_id: presetId, title: params.get("movie_title") });
+    }
+
+    document.getElementById("write-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const status = document.getElementById("status");
+      const button = e.submitter;
+      status.innerHTML = "";
+      button.disabled = true;
+      try {
+        const post = await api("/api/posts", {
+          method: "POST",
+          body: {
+            title: document.getElementById("title").value,
+            author: document.getElementById("author").value,
+            tags: document.getElementById("tags").value,
+            body: document.getElementById("body").value,
+            movie: selectedMovie,
+          },
+        });
+        location.href = `/posts/${post.id}`;
+      } catch (err) {
+        showMessage(status, err.message);
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

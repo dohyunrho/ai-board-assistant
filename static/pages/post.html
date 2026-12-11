@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>게시글 · 영화 게시판</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header id="site-header"></header>
+  <main>
+    <div id="status"></div>
+    <div id="content" hidden>
+      <article class="card">
+        <h1 id="title"></h1>
+        <div class="post-meta" id="meta"></div>
+        <div id="movie-card" style="margin-top:16px"></div>
+        <div class="post-body" id="body"></div>
+        <div id="tags"></div>
+      </article>
+
+      <section class="card">
+        <div class="ai-box">
+          <!-- Day 5에 summarize_thread tool과 연결한다 -->
+          <button class="btn" id="ai-summary" disabled title="AI 기능은 이후 단계에서 연결됩니다">✨ AI 요약</button>
+          <span class="muted">게시글과 댓글 흐름을 요약합니다 (준비 중)</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>댓글 <span id="comment-count" class="muted"></span></h2>
+        <div id="comments"></div>
+        <form id="comment-form" class="comment-form" style="margin-top:16px">
+          <div id="comment-status"></div>
+          <div class="row">
+            <input type="text" id="comment-author" placeholder="작성자 (비우면 익명)" maxlength="30">
+          </div>
+          <textarea id="comment-body" placeholder="댓글을 입력하세요" maxlength="1000"></textarea>
+          <div class="form-actions" style="margin-top:8px">
+            <button class="btn primary" type="submit">댓글 등록</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+  <footer id="site-footer"></footer>
+
+  <script src="/static/js/common.js"></script>
+  <script>
+    renderLayout("board");
+
+    const postId = location.pathname.split("/").pop();
+    const status = document.getElementById("status");
+
+    function renderComments(comments) {
+      document.getElementById("comment-count").textContent = comments.length;
+      document.getElementById("comments").innerHTML = comments.length
+        ? comments.map((c) => `
+            <div class="comment">
+              <span class="who">${escapeHtml(c.author)}</span><span class="when">${formatDate(c.created_at)}</span>
+              <p>${escapeHtml(c.body)}</p>
+            </div>`).join("")
+        : `<p class="muted">첫 댓글을 남겨 보세요.</p>`;
+    }
+
+    async function renderMovieCard(movie) {
+      const box = document.getElementById("movie-card");
+      if (!movie) return;
+      box.innerHTML = `<div class="movie-card"><div>${movieBadge(movie)}</div></div>`;
+      try {
+        const { movie: info } = await api(`/api/movies/${movie.tmdb_id}`);
+        if (!info) return; // TMDB를 못 부르면 영화 제목 배지만 남긴다.
+        box.innerHTML = `
+          <a class="movie-card" href="/movies/${info.tmdb_id}">
+            ${info.poster_url ? `<img src="${escapeHtml(info.poster_url)}" alt="">` : ""}
+            <div>
+              <div class="title">${escapeHtml(info.title)}</div>
+              <div class="muted">${escapeHtml(info.release_date || "개봉일 미정")} · ${escapeHtml(info.genres.join(", "))}</div>
+              <div class="muted">감독 ${escapeHtml(info.directors.join(", ") || "-")}</div>
+            </div>
+          </a>`;
+      } catch {
+        /* 배지만 보여 준다 */
+      }
+    }
+
+    async function load() {
+      try {
+        const post = await api(`/api/posts/${postId}`);
+        document.title = `${post.title} · 영화 게시판`;
+        document.getElementById("title").textContent = post.title;
+        document.getElementById("meta").innerHTML =
+          `<span>${escapeHtml(post.author)}</span><span>${formatDate(post.created_at)}</span>`;
+        document.getElementById("body").textContent = post.body;
+        document.getElementById("tags").innerHTML = tagChips(post.tags);
+        renderComments(post.comments);
+        renderMovieCard(post.movie);
+        document.getElementById("content").hidden = false;
+      } catch (err) {
+        showMessage(status, err.message);
+      }
+    }
+
+    document.getElementById("comment-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const commentStatus = document.getElementById("comment-status");
+      const button = e.submitter;
+      commentStatus.innerHTML = "";
+      button.disabled = true;
+      try {
+        const post = await api(`/api/posts/${postId}/comments`, {
+          method: "POST",
+          body: {
+            author: document.getElementById("comment-author").value,
+            body: document.getElementById("comment-body").value,
+          },
+        });
+        renderComments(post.comments);
+        document.getElementById("comment-body").value = "";
+      } catch (err) {
+        showMessage(commentStatus, err.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    load();
+  </script>
+</body>
+</html>

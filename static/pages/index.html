@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>게시판 · 영화 게시판</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header id="site-header"></header>
+  <main>
+    <div class="page-head">
+      <h1>게시판</h1>
+      <a class="btn primary" href="/write">글쓰기</a>
+    </div>
+    <div id="filter" class="filter-bar"></div>
+    <div class="card">
+      <div id="status"></div>
+      <ul id="post-list" class="post-list"></ul>
+    </div>
+  </main>
+  <footer id="site-footer"></footer>
+
+  <script src="/static/js/common.js"></script>
+  <script>
+    renderLayout("board");
+
+    const params = new URLSearchParams(location.search);
+    const tag = params.get("tag");
+    const status = document.getElementById("status");
+    const list = document.getElementById("post-list");
+
+    if (tag) {
+      document.getElementById("filter").innerHTML =
+        `<span class="tag">#${escapeHtml(tag)}</span> 태그 글만 보는 중 · <a href="/" class="muted">전체 보기</a>`;
+    }
+
+    async function load() {
+      try {
+        const query = tag ? `?tag=${encodeURIComponent(tag)}` : "";
+        const { posts } = await api(`/api/posts${query}`);
+        if (posts.length === 0) {
+          showMessage(status, "아직 게시글이 없습니다.", "info");
+          return;
+        }
+        list.innerHTML = posts.map((p) => `
+          <li>
+            <a class="post-link" href="/posts/${p.id}">
+              <div class="post-title">${escapeHtml(p.title)}${p.comment_count ? `<span class="count">[${p.comment_count}]</span>` : ""}</div>
+              <div class="post-meta">
+                ${p.movie ? `<span class="movie-badge">🎬 ${escapeHtml(p.movie.title)}</span>` : ""}
+                <span>${escapeHtml(p.author)}</span>
+                <span>${formatDate(p.created_at)}</span>
+              </div>
+            </a>
+            ${p.tags.length ? `<div class="post-tags">${tagChips(p.tags)}</div>` : ""}
+          </li>`).join("");
+      } catch (err) {
+        showMessage(status, err.message);
+      }
+    }
+
+    load();
+  </script>
+</body>
+</html>
