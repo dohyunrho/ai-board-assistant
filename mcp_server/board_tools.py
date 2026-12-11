@@ -8,6 +8,7 @@
 | suggest_tags | 예 | 제목·본문을 보고 태그 추천 (게시판에 이미 있는 태그 우선) |
 | detect_duplicate | 아니오 (임베딩만) | 새 글과 비슷한 기존 글 찾기, 중복 판단 |
 | create_post_draft | 예 | 제목·본문·태그 초안 만들기 (저장은 하지 않음) |
+| ask_board | 예 (Day 3 RAG) | 게시글을 근거로 질문에 답하기, 출처 글 목록 (Day 5에 추가) |
 
 모든 tool은 읽기만 한다. 글을 저장하거나 고치는 tool은 일부러 만들지 않았다.
 LLM이 사용자 확인 없이 게시판을 바꾸지 못하게 하려는 것이다.
@@ -21,6 +22,7 @@ from pymongo import DESCENDING
 
 from db import parse_object_id, post_detail, post_summary, posts_collection
 from mcp_server.common import ToolFail, ask_json, clean_tags, clean_text, tool_errors
+from rag import answer as rag_answer
 from rag import index
 
 DUPLICATE_SCORE = 0.80   # 이 점수 이상이면 "거의 같은 질문" (측정 근거: docs/plan.md 12절)
@@ -50,7 +52,7 @@ def _thread_text(post, max_chars=4000):
 
 @tool_errors
 def search_posts(
-    keyword: Annotated[str | None, Field(description="제목·본문·댓글에서 찾을 단어. 비우면 조건 없음", max_length=50)] = None,
+    keyword: Annotated[str | None, Field(description="제목·본문·댓글에서 찾을 단어. 띄어 쓴 여러 단어면 모두 들어 있는 글. 비우면 조건 없음", max_length=50)] = None,
     tag: Annotated[str | None, Field(description="태그 하나 (앞의 # 없이)", max_length=20)] = None,
     movie_id: Annotated[int | None, Field(description="TMDB 영화 ID. get_now_playing·get_movie_info 결과의 tmdb_id", ge=1)] = None,
     days: Annotated[int | None, Field(description="최근 며칠 안에 쓴 글만 (1~365). 주간 리포트면 7", ge=1, le=365)] = None,
@@ -63,8 +65,13 @@ def search_posts(
     keyword = clean_text(keyword, "keyword", 50, required=False)
     tag = clean_text(tag, "tag", 20, required=False)
     if keyword:
-        pattern = {"$regex": re.escape(keyword), "$options": "i"}
-        query["$or"] = [{"title": pattern}, {"body": pattern}, {"comments.body": pattern}]
+        # 단어마다 "제목·본문·댓글 중 어딘가에 있다"를 만들고, 모든 단어가 맞아야 한다(AND).
+        # re.escape: 검색어 속 . * 같은 기호를 정규식이 아닌 글자로 찾는다.
+        conditions = []
+        for word in keyword.split()[:5]:
+            pattern = {"$regex": re.escape(word), "$options": "i"}
+            conditions.append({"$or": [{"title": pattern}, {"body": pattern}, {"comments.body": pattern}]})
+        query["$and"] = conditions
     if tag:
         query["tags"] = tag.lstrip("#")
     if movie_id:
@@ -236,4 +243,23 @@ def create_post_draft(
         "saved": False,
         "note": "초안입니다. 게시판에 저장되지 않았습니다. 사용자가 확인하고 글쓰기 화면에서 올려야 합니다.",
         "model": reply.model,
+    }
+
+
+@tool_errors
+def ask_board(
+    question: Annotated[str, Field(description="게시판 글을 근거로 답할 질문 (사용자 말 그대로)", max_length=300)],
+    movie_id: Annotated[int | None, Field(description="이 TMDB 영화 ID로 쓴 글 안에서만 찾기", ge=1)] = None,
+) -> dict:
+    """게시판 글을 근거로 질문에 답한다(Day 3 RAG: 임베딩 검색 → 관련도 0.6 이상 글 최대 4개 → LLM 답변).
+    answer 안의 [n]은 sources의 number다. 관련 글이 없거나 글에 답이 없으면 insufficient가 true이고
+    answer는 "게시판에 관련 글이 없습니다."이다. 이때는 지어내지 말고 근거가 없다고 전한다."""
+    question = clean_text(question, "question", 300)
+    result = rag_answer.answer(" ".join(question.split()), movie_id=movie_id)
+    return {
+        "question": result["question"],
+        "answer": result["answer"],
+        "insufficient": result["insufficient"],
+        "sources": [{"number": src["number"], "post_id": src["post_id"], "title": src["title"],
+                     "score": round(src["score"], 3), "cited": src["cited"]} for src in result["sources"]],
     }

@@ -157,7 +157,8 @@ def main():
         if not args.no_browser:
             threading.Timer(1.5, webbrowser.open, args=[url]).start()
 
-    from app import app
+    from app import app, warm_up_agent
+    warm_up_agent()
     app.run(debug=True, port=port)
 
 

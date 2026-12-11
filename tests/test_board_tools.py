@@ -31,6 +31,13 @@ def test_search_posts_filters_and_top_tags(mongo):
     assert [p["id"] for p in data["posts"]] == [str(POST_B)]
 
 
+def test_search_posts_multiple_words_must_all_match(mongo):
+    err, data = call("search_posts", {"keyword": "인셉션 팽이"})   # 두 단어가 붙어 있지 않아도 둘 다 있으면 찾는다
+    assert [p["id"] for p in data["posts"]] == [str(POST_A)]
+    err, data = call("search_posts", {"keyword": "인셉션 계단"})   # 한 단어라도 없으면 빠진다
+    assert data["total"] == 0
+
+
 def test_search_posts_keyword_is_not_a_regex(mongo):
     err, data = call("search_posts", {"keyword": ".*"})  # 정규식이 아니라 글자 그대로 찾는다
     assert not err and data["total"] == 0
@@ -167,4 +174,39 @@ def test_create_post_draft_errors(fake_llm):
     assert err and data["error"]["code"] == "llm_bad_output"
     fake_llm.error = llm.LLMError("모두 실패")
     err, data = call("create_post_draft", {"request": "글 써줘"})
+    assert err and data["error"]["code"] == "llm_unavailable"
+
+
+# ---------- ask_board (Day 5: Day 3 RAG를 tool로) ----------
+
+def test_ask_board_returns_answer_and_sources(monkeypatch):
+    seen = {}
+    def fake_answer(question, movie_id=None):
+        seen.update(question=question, movie_id=movie_id)
+        return {"question": question, "answer": "현실이라는 의견이 많습니다 [1]", "insufficient": False,
+                "sources": [{"number": 1, "post_id": str(POST_A), "title": "팽이 글", "movie": None,
+                             "created_at": "2026-12-01T00:00:00", "score": 0.81234, "cited": True}]}
+    monkeypatch.setattr(board_tools.rag_answer, "answer", fake_answer)
+    err, data = call("ask_board", {"question": "  인셉션   팽이  ", "movie_id": 27205})
+    assert not err
+    assert seen == {"question": "인셉션 팽이", "movie_id": 27205}      # 공백 정리
+    assert data["sources"] == [{"number": 1, "post_id": str(POST_A), "title": "팽이 글", "score": 0.812, "cited": True}]
+
+
+def test_ask_board_errors(monkeypatch):
+    err, data = call("ask_board", {"question": " "})
+    assert err and data["error"]["code"] == "validation_error"
+    err, data = call("ask_board", {"question": "x" * 301})
+    assert err and data["error"]["code"] == "validation_error"
+
+    def no_index(question, movie_id=None):
+        raise RagIndexError("색인이 비어 있습니다.")
+    monkeypatch.setattr(board_tools.rag_answer, "answer", no_index)
+    err, data = call("ask_board", {"question": "팽이"})
+    assert err and data["error"]["code"] == "index_not_ready"
+
+    def llm_down(question, movie_id=None):
+        raise llm.LLMError("모두 실패")
+    monkeypatch.setattr(board_tools.rag_answer, "answer", llm_down)
+    err, data = call("ask_board", {"question": "팽이"})
     assert err and data["error"]["code"] == "llm_unavailable"

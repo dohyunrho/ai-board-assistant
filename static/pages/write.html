@@ -48,12 +48,14 @@
       </div>
 
       <div class="form-actions">
-        <!-- Day 5에 Agent(중복 확인, 제목·태그 추천)와 연결한다 -->
-        <button type="button" class="btn" id="ai-check" disabled title="AI 기능은 이후 단계에서 연결됩니다">✨ AI로 점검</button>
+        <button type="button" class="btn" id="ai-check" title="비슷한 글이 있는지 보고, 더 나은 제목과 태그를 추천합니다">✨ AI로 점검</button>
         <a class="btn" id="cancel-edit" hidden>취소</a>
         <button type="submit" class="btn primary">저장</button>
       </div>
     </form>
+
+    <!-- "AI로 점검" 결과: Agent가 중복 확인, 제목·태그 추천을 한다. 아무것도 저장하지 않는다. -->
+    <section id="check-panel" class="card check-panel" hidden></section>
   </main>
   <footer id="site-footer"></footer>
 
@@ -165,6 +167,91 @@
       }
     }
     if (editId) loadForEdit();
+
+    // ---------- AI로 점검 (Day 5 통합 시나리오) ----------
+    const checkButton = document.getElementById("ai-check");
+    const panel = document.getElementById("check-panel");
+    const VERDICT_TEXT = {
+      duplicate: "거의 같은 글이 이미 있어요",
+      related: "관련 글이 있어요",
+      new: "비슷한 글이 없어요",
+    };
+
+    function candidateList(dup) {
+      if (!dup.candidates.length) return "";
+      return `<ul class="candidate-list">${dup.candidates.map((c) => `
+        <li><a href="/posts/${encodeURIComponent(c.post_id)}" target="_blank" rel="noopener">${escapeHtml(c.title)}</a>
+          <span class="muted">${c.movie_title ? "🎬 " + escapeHtml(c.movie_title) + " · " : ""}유사도 ${c.score.toFixed(2)}${c.level === "duplicate" ? " · 거의 같음" : ""}</span></li>`).join("")}
+      </ul>`;
+    }
+
+    function renderCheck(r) {
+      const a = r.artifacts || {};
+      const dup = a.detect_duplicate;
+      const draft = a.create_post_draft;
+      const tags = (a.suggest_tags && a.suggest_tags.tags) || (draft && draft.tags) || [];
+      let html = `<h2 style="margin-top:0">✨ AI 점검 결과 ${agentTypeBadge(r)}</h2>`;
+      if (dup) {
+        html += `<div class="verdict ${escapeHtml(dup.verdict)}">${escapeHtml(VERDICT_TEXT[dup.verdict] || dup.verdict)}</div>`;
+        html += candidateList(dup);
+      }
+      if (r.answer) html += `<h3>AI 의견</h3><div class="answer">${renderMarkdownLite(r.answer)}</div>`;
+      if (draft) {
+        html += `<h3>개선된 제목</h3>
+          <div class="suggest-row"><div class="value" id="suggested-title">${escapeHtml(draft.title)}</div>
+            <button type="button" class="btn" id="apply-title">제목에 적용</button></div>
+          <details style="margin-top:8px"><summary class="muted">초안 본문 보기</summary>
+            <div class="value" style="white-space:pre-wrap;margin:8px 0">${escapeHtml(draft.body)}</div>
+            <button type="button" class="btn" id="apply-body">본문을 초안으로 바꾸기</button></details>`;
+      }
+      if (tags.length) {
+        html += `<h3>추천 태그</h3>
+          <div class="suggest-row"><div class="value">${tags.map((t) => "#" + escapeHtml(t)).join(" ")}</div>
+            <button type="button" class="btn" id="apply-tags">태그에 적용</button></div>`;
+      }
+      html += `<p class="muted">AI는 글을 저장하지 않습니다. 적용 버튼은 입력칸만 바꾸고, 저장은 직접 눌러야 합니다.</p>`;
+      html += agentDetailsHtml(r);
+      panel.innerHTML = html;
+
+      // 적용 버튼: 입력칸의 value만 바꾼다 (value는 글자로만 들어가므로 이스케이프가 필요 없다)
+      const titleBtn = document.getElementById("apply-title");
+      if (titleBtn) titleBtn.onclick = () => { document.getElementById("title").value = draft.title.slice(0, 100); };
+      const bodyBtn = document.getElementById("apply-body");
+      if (bodyBtn) bodyBtn.onclick = () => {
+        if (confirm("지금 쓴 본문을 AI 초안으로 바꿀까요?")) document.getElementById("body").value = draft.body;
+      };
+      const tagsBtn = document.getElementById("apply-tags");
+      if (tagsBtn) tagsBtn.onclick = () => { document.getElementById("tags").value = tags.slice(0, 5).join(", "); };
+    }
+
+    checkButton.addEventListener("click", async () => {
+      const title = document.getElementById("title").value.trim();
+      const body = document.getElementById("body").value.trim();
+      panel.hidden = false;
+      if (!title && !body) {
+        showMessage(panel, "제목이나 본문을 먼저 써 주세요.");
+        return;
+      }
+      checkButton.disabled = true;
+      checkButton.textContent = "점검하는 중…";
+      panel.innerHTML = `<p class="muted">비슷한 글을 찾고 제목과 태그를 고르는 중입니다… (10~20초)</p>`;
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      const movie = selectedMovie ? ` 영화는 '${selectedMovie.title}'이다.` : "";
+      try {
+        renderCheck(await api("/api/agent/run", {
+          method: "POST",
+          body: {
+            request: `작성 중인 이 글을 게시판에 올려도 될지 비슷한 글이 있는지 점검하고, 더 나은 제목과 태그를 추천해 줘.${movie}`,
+            draft: { title, body },
+          },
+        }));
+      } catch (err) {
+        showMessage(panel, err.message);
+      } finally {
+        checkButton.disabled = false;
+        checkButton.textContent = "✨ AI로 점검";
+      }
+    });
 
     document.getElementById("write-form").addEventListener("submit", async (e) => {
       e.preventDefault();

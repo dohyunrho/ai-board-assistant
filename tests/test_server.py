@@ -7,7 +7,7 @@ from mcp_server import board_tools
 from mcp_server.server import mcp
 from tests.conftest import call, read_log
 
-EXPECTED = {"search_posts", "get_post", "summarize_thread", "suggest_tags", "detect_duplicate",
+EXPECTED = {"search_posts", "get_post", "ask_board", "summarize_thread", "suggest_tags", "detect_duplicate",
             "create_post_draft", "get_movie_info", "get_now_playing"}
 
 
