@@ -33,6 +33,21 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 
 새 글이나 댓글을 저장하면 그 글의 색인은 자동으로 갱신됩니다.
 
+게시글을 근거로 답하기 (화면은 http://localhost:5000/assistant):
+
+```powershell
+.venv\Scripts\python -m rag.answer "인셉션 마지막 팽이는 멈춘 건가요?"
+```
+
+## RAG 구현 방식
+
+질문 → 임베딩해서 chunk 10개 검색 → 글 단위로 묶기(글마다 최고 점수) → 기준선 0.6 미만 버리기 → 상위 4개 글을 `[1]`~`[4]` 번호로 프롬프트에 넣기 → LLM 답변 → 출처 번호를 실제 게시글(ID, 제목)로 바꾸고 없는 번호는 지우기.
+
+- **근거 부족은 두 번 거릅니다.** 기준선을 넘는 글이 없으면 LLM을 부르지 않고 "게시판에 관련 글이 없습니다."라고 답합니다. 글은 찾았지만 답이 없으면 LLM이 같은 문장으로 답하고, 코드가 그 문장을 알아봐 `insufficient: true`로 표시합니다.
+- 기준선 0.6은 질문 20개(답 있음 12, 주제만 같음 4, 무관 4)로 정했습니다. 답 있는 질문 12/12 통과, 무관 4/4 차단, 주제만 같은 질문은 검색 단계 2 + 생성 단계 2로 4/4 모두 "없다"고 답했습니다.
+- 게시글 속 명령(간접 프롬프트 인젝션)은 프롬프트 규칙으로 따르지 말라고 하고, 출처 번호 검증과 화면의 HTML 이스케이프는 코드로 합니다.
+- 코드: `rag/documents.py`(chunk), `rag/index.py`(색인·검색), `rag/answer.py`(답변), `api/rag.py`(`POST /api/rag/ask`). 자세한 이유와 측정은 [Day 3 학습 문서](docs/study/day3_rag_answer.md)에 있습니다.
+
 seed를 새로 만들 때만 (Gemini 13회 호출):
 
 ```powershell
@@ -41,7 +56,7 @@ seed를 새로 만들 때만 (Gemini 13회 호출):
 
 ## 학습 자료
 
-- **학습 문서** [docs/study/](docs/study/README.md): Day마다 공부할 개념(왜 이렇게 만들었는지)을 정리한 Markdown 문서. Day 3~5는 예습용으로 먼저 써 두었습니다.
+- **학습 문서** [docs/study/](docs/study/README.md): Day마다 공부할 개념(왜 이렇게 만들었는지)을 정리한 Markdown 문서. Day 4·5는 예습용으로 먼저 써 두었습니다.
 - **학습 노트북** `notebooks/`: 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북.
 
 ### 학습 노트북 (notebooks/)
@@ -52,6 +67,7 @@ Day마다 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북입
 | --- | --- |
 | [day1_board.ipynb](notebooks/day1_board.ipynb) | MongoDB 문서 구조와 인덱스, API 검증과 오류 형식, TMDB 캐시, seed 변환 |
 | [day2_llm_rag.ipynb](notebooks/day2_llm_rag.ipynb) | LLM 자동 전환, tool 호출, 임베딩과 코사인 유사도, chunk 나누기, Chroma 검색 |
+| [day3_rag_answer.ipynb](notebooks/day3_rag_answer.ipynb) | 글 단위 묶기, 기준선 측정, 근거 기반 프롬프트, 출처 검증, 근거 부족 두 갈래, 프롬프트 인젝션 실험, API 오류 응답 |
 
 ```powershell
 .venv\Scripts\python -m pip install -r requirements-dev.txt   # 처음 한 번
