@@ -154,3 +154,20 @@ input:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-colo
   .movie-hero { flex-direction: column; }
   .movie-hero img { width: 140px; }
 }
+
+/* AI 도우미 (Day 3) */
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.example-questions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.chip { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: #fff; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
+.chip:hover { border-color: var(--accent); color: var(--accent); }
+#movie-filter { margin: 0 0 12px; }
+.question { font-weight: 700; margin: 0 0 12px; }
+.answer { line-height: 1.75; margin-bottom: 20px; word-break: break-word; }
+.cite { color: var(--accent); font-weight: 700; font-size: 13px; padding: 0 1px; }
+.cite:hover { text-decoration: underline; }
+.cite-no { color: var(--accent); margin-right: 2px; }
+.source-list { margin-bottom: 16px; }
+.source-list li.uncited { opacity: 0.65; }
+.muted-heading { color: var(--muted); font-size: 15px; }
+.answer-meta { font-size: 12px; margin: 8px 0 0; }
+

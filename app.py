@@ -11,6 +11,7 @@ from flask import Flask, send_from_directory  # noqa: E402
 from api.errors import register_error_handlers  # noqa: E402
 from api.movies import bp as movies_bp  # noqa: E402
 from api.posts import bp as posts_bp  # noqa: E402
+from api.rag import bp as rag_bp  # noqa: E402
 from db import ensure_indexes  # noqa: E402
 
 PAGES_DIR = "static/pages"
@@ -22,6 +23,7 @@ def create_app():
 
     app.register_blueprint(posts_bp)
     app.register_blueprint(movies_bp)
+    app.register_blueprint(rag_bp)
     register_error_handlers(app)
 
     # 화면은 HTML 파일을 그대로 내려주고, 데이터는 각 화면의 JS가 fetch로 API에서 가져온다.
@@ -44,6 +46,10 @@ def create_app():
     @app.get("/movies/<int:tmdb_id>")
     def page_movie(tmdb_id):
         return send_from_directory(PAGES_DIR, "movie.html")
+
+    @app.get("/assistant")
+    def page_assistant():
+        return send_from_directory(PAGES_DIR, "assistant.html")
 
     return app
 

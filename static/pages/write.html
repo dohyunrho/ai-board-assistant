@@ -129,6 +129,10 @@
     if (presetId > 0 && params.get("movie_title")) {
       setMovie({ tmdb_id: presetId, title: params.get("movie_title") });
     }
+    // AI 도우미가 답을 못 찾았을 때 "이 질문으로 새 글 쓰기"에서 넘어온 경우
+    if (params.get("title")) {
+      document.getElementById("title").value = params.get("title").slice(0, 100);
+    }
 
     document.getElementById("write-form").addEventListener("submit", async (e) => {
       e.preventDefault();

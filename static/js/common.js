@@ -59,6 +59,7 @@ function renderLayout(active) {
     ["/", "게시판", "board"],
     ["/movies", "영화 탐색", "movies"],
     ["/write", "글쓰기", "write"],
+    ["/assistant", "AI 도우미", "assistant"],
   ]
     .map(([href, label, key]) => `<a href="${href}" class="${key === active ? "active" : ""}">${label}</a>`)
     .join("");

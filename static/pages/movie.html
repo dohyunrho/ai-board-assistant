@@ -15,7 +15,10 @@
     <section class="card">
       <div class="page-head">
         <h2 style="margin:0">이 영화에 관한 게시글 <span id="post-count" class="muted"></span></h2>
-        <a class="btn primary" id="write-link" hidden>이 영화로 글쓰기</a>
+        <div class="actions">
+          <a class="btn" id="ask-link" hidden>✨ 이 영화에 대해 AI에게 묻기</a>
+          <a class="btn primary" id="write-link" hidden>이 영화로 글쓰기</a>
+        </div>
       </div>
       <ul id="post-list" class="post-list"></ul>
     </section>
@@ -82,6 +85,9 @@
           const link = document.getElementById("write-link");
           link.href = `/write?movie_id=${tmdbId}&movie_title=${encodeURIComponent(title)}`;
           link.hidden = false;
+          const askLink = document.getElementById("ask-link");
+          askLink.href = `/assistant?movie_id=${tmdbId}&movie_title=${encodeURIComponent(title)}`;
+          askLink.hidden = false;
         }
       } catch (err) {
         showMessage(status, err.message);
