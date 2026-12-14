@@ -4,56 +4,111 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>게시판 · 영화 게시판</title>
+  <script>try{if(localStorage.getItem("theme")==="light")document.documentElement.dataset.theme="light"}catch{}</script>
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
   <header id="site-header"></header>
-  <main>
+  <main class="medium">
     <div class="page-head">
-      <h1>게시판</h1>
-      <a class="btn primary" href="/write">글쓰기</a>
+      <div>
+        <div class="eyebrow">Community Archive</div>
+        <h1>게시판</h1>
+        <p class="lead" id="board-summary">영화 결말 해석, 관람 기록, 질문을 나누는 공간입니다.</p>
+      </div>
+      <form id="search-form" class="board-search" autocomplete="off">
+        <input type="text" id="search-input" placeholder="제목·본문·댓글 검색" maxlength="100" aria-label="게시글 검색">
+        <button class="btn" type="submit" aria-label="검색"><span id="search-icon"></span>검색</button>
+      </form>
     </div>
+
+    <div id="tag-ribbon" class="tag-ribbon" hidden></div>
     <div id="filter" class="filter-bar"></div>
-    <div class="card">
-      <div id="status"></div>
-      <ul id="post-list" class="post-list"></ul>
-    </div>
+    <div id="status"></div>
+    <ul id="post-list" class="post-list"></ul>
   </main>
   <footer id="site-footer"></footer>
 
   <script src="/static/js/common.js"></script>
   <script>
     renderLayout("board");
+    document.getElementById("search-icon").innerHTML = icon("search", "sm");
 
     const params = new URLSearchParams(location.search);
     const tag = params.get("tag");
+    const q = (params.get("q") || "").trim();
     const status = document.getElementById("status");
     const list = document.getElementById("post-list");
+    const filterEl = document.getElementById("filter");
+    const ribbonEl = document.getElementById("tag-ribbon");
+    const searchInput = document.getElementById("search-input");
+    if (q) searchInput.value = q;
 
-    if (tag) {
-      document.getElementById("filter").innerHTML =
-        `<span class="tag">#${escapeHtml(tag)}</span> 태그 글만 보는 중 · <a href="/" class="muted">전체 보기</a>`;
+    const activeFilters = [];
+    if (tag) activeFilters.push(`#${escapeHtml(tag)}`);
+    if (q) activeFilters.push(`"${escapeHtml(q)}"`);
+    if (activeFilters.length) {
+      filterEl.innerHTML = `${activeFilters.join(" · ")} 조건으로 걸러 보는 중 — <a href="/">전체 글 보기</a>`;
     }
     if (params.get("deleted")) {
-      // 상세 화면에서 글을 지우고 넘어온 경우. 새로 고침해도 다시 뜨지 않게 주소에서 뺀다.
-      showMessage(document.getElementById("filter"), "글을 삭제했습니다.", "info");
+      showMessage(filterEl, "글을 삭제했습니다.", "info");
       history.replaceState(null, "", "/");
     }
 
+    document.getElementById("search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const next = new URLSearchParams();
+      if (tag) next.set("tag", tag);
+      const keyword = searchInput.value.trim();
+      if (keyword) next.set("q", keyword);
+      const qs = next.toString();
+      location.href = qs ? `/?${qs}` : "/";
+    });
+
+    function renderTagRibbon(tags) {
+      if (!tags || !tags.length) return;
+      const items = [
+        `<a class="tag ${!tag ? "active" : ""}" href="${q ? `/?q=${encodeURIComponent(q)}` : "/"}">전체</a>`,
+        ...tags.map((t) => {
+          const qs = new URLSearchParams({ tag: t.tag });
+          if (q) qs.set("q", q);
+          return `<a class="tag ${tag === t.tag ? "active" : ""}" href="/?${qs.toString()}">#${escapeHtml(t.tag)} <span class="tag-cnt">${t.count}</span></a>`;
+        }),
+      ];
+      ribbonEl.innerHTML = `<span class="tag-ribbon-label">인기 태그</span>${items.join("")}`;
+      ribbonEl.hidden = false;
+    }
+
     async function load() {
+      const stopLoading = renderLoading(status, "게시글을 불러오는 중입니다…");
       try {
-        const query = tag ? `?tag=${encodeURIComponent(tag)}` : "";
-        const { posts } = await api(`/api/posts${query}`);
+        const qs = new URLSearchParams();
+        if (tag) qs.set("tag", tag);
+        if (q) qs.set("q", q);
+        const query = qs.toString() ? `?${qs.toString()}` : "";
+
+        const [postsRes, tagsRes] = await Promise.all([
+          api(`/api/posts${query}`),
+          api("/api/posts/tags").catch(() => ({ tags: [] })),
+        ]);
+        renderTagRibbon(tagsRes.tags);
+
+        const { posts } = postsRes;
+        status.innerHTML = "";
+        document.getElementById("board-summary").textContent = q || tag
+          ? `조건에 맞는 글 ${posts.length}편`
+          : `총 ${posts.length}편의 이야기가 모여 있습니다.`;
+
         if (posts.length === 0) {
-          showMessage(status, "아직 게시글이 없습니다.", "info");
+          showMessage(status, q || tag ? "조건에 맞는 게시글이 없습니다." : "아직 올라온 글이 없습니다.", "info");
           return;
         }
         list.innerHTML = posts.map((p) => `
           <li>
             <a class="post-link" href="/posts/${p.id}">
+              ${p.movie ? `<div class="post-eyebrow">${icon("film", "sm")} ${escapeHtml(p.movie.title)}</div>` : ""}
               <div class="post-title">${escapeHtml(p.title)}${p.comment_count ? `<span class="count">[${p.comment_count}]</span>` : ""}</div>
               <div class="post-meta">
-                ${p.movie ? `<span class="movie-badge">🎬 ${escapeHtml(p.movie.title)}</span>` : ""}
                 <span>${escapeHtml(p.author)}</span>
                 <span>${formatDate(p.created_at)}</span>
               </div>
@@ -62,6 +117,8 @@
           </li>`).join("");
       } catch (err) {
         showMessage(status, err.message);
+      } finally {
+        stopLoading();
       }
     }
 

@@ -3,18 +3,24 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI 도우미 · 영화 게시판</title>
+  <title>도우미 · 영화 게시판</title>
+  <script>try{if(localStorage.getItem("theme")==="light")document.documentElement.dataset.theme="light"}catch{}</script>
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
   <header id="site-header"></header>
-  <main>
-    <h1>AI 도우미</h1>
-    <div class="mode-switch" id="mode-switch">
-      <button type="button" data-mode="rag" class="active">게시글 근거 답변</button>
-      <button type="button" data-mode="agent">Agent</button>
+  <main class="medium">
+    <div class="page-head">
+      <div>
+        <div class="eyebrow">Archive Desk</div>
+        <h1>게시판 도우미</h1>
+        <p class="lead" id="mode-help"></p>
+      </div>
+      <div class="mode-switch" id="mode-switch" role="group" aria-label="도우미 방식 선택">
+        <button type="button" data-mode="rag" class="active" aria-pressed="true">게시글에서 찾기</button>
+        <button type="button" data-mode="agent" aria-pressed="false">에이전트에게 묻기</button>
+      </div>
     </div>
-    <p class="muted" style="margin-top:0" id="mode-help"></p>
 
     <form id="ask-form" class="card" autocomplete="off">
       <div id="movie-filter" class="selected-movie" hidden></div>
@@ -25,7 +31,7 @@
       <div class="example-questions" id="examples"></div>
     </form>
 
-    <section id="result" class="card" hidden></section>
+    <section id="result" class="card" hidden aria-live="polite"></section>
   </main>
   <footer id="site-footer"></footer>
 
@@ -39,35 +45,57 @@
     const result = document.getElementById("result");
     const filterBox = document.getElementById("movie-filter");
 
-    // 두 가지 방식: RAG(Day 3, 정해진 흐름: 검색 → 답변)와 Agent(Day 5, LLM이 tool을 골라 여러 단계로 처리)
     const MODES = {
       rag: {
-        help: "게시판에 올라온 글을 찾아 근거로 답합니다. 답 속의 [1] 같은 번호를 누르면 그 글로 이동합니다.",
+        help: "올라온 게시글과 댓글을 근거로 답합니다. 문장 끝 번호를 누르면 해당 글로 이동합니다.",
         placeholder: "예: 인셉션 마지막 팽이는 멈춘 건가요?",
         examples: ["인셉션 마지막 팽이는 멈춘 건가요?", "곡성에서 무명은 어떤 존재로 보나요?",
                    "오디세이는 IMAX로 봐야 하나요?", "연말에 가족이랑 볼 영화 추천해 주세요"],
       },
       agent: {
-        help: "요청을 분류한 뒤 필요한 도구(게시판 검색, 요약, 중복 확인, TMDB 영화 정보 등)를 골라 여러 단계로 처리합니다. 실행 과정도 볼 수 있습니다.",
+        help: "질문에 맞춰 게시판 검색·요약·중복 확인과 TMDB 영화 정보를 함께 찾아 정리합니다.",
         placeholder: "예: 요즘 상영작 중에 우리 게시판 반응 좋은 거 뭐야?",
         examples: ["요즘 상영작 중에 우리 게시판 반응 좋은 거 뭐야?", "이번 주 게시판에서 많이 나온 주제 알려줘",
-                   "인셉션 팽이 글 댓글 의견 정리해줘", "곡성 무명 해석한 글 있어? 감독도 알려줘"],
+                   "인셉션 팽이 글 댓글 의견 정리해줘", "인터스텔라 줄거리 알려줘"],
       },
     };
     let mode = "rag";
+    let movieFilter = null;
+    let activeController = null;
+    let stopLoading = null;
+
+    function abortActive(notice) {
+      if (stopLoading) { stopLoading(); stopLoading = null; }
+      if (activeController) { activeController.abort(); activeController = null; }
+      button.disabled = false;
+      button.textContent = mode === "agent" ? "물어보기" : "질문하기";
+      if (notice) showMessage(result, notice, "info");
+    }
+
+    function updateMovieFilterLabel() {
+      const label = document.getElementById("movie-filter-label");
+      if (!label) return;
+      label.textContent = mode === "agent" ? "이 영화 기준으로 질문:" : "이 영화의 글에서만 찾기:";
+    }
+
     function setMode(next) {
       mode = MODES[next] ? next : "rag";
-      document.querySelectorAll("#mode-switch button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+      document.querySelectorAll("#mode-switch button").forEach((b) => {
+        const isActive = b.dataset.mode === mode;
+        b.classList.toggle("active", isActive);
+        b.setAttribute("aria-pressed", String(isActive));
+      });
       document.getElementById("mode-help").textContent = MODES[mode].help;
       input.placeholder = MODES[mode].placeholder;
       input.maxLength = mode === "agent" ? 500 : 300;
       document.getElementById("examples").innerHTML = MODES[mode].examples
         .map((q) => `<button type="button" class="chip">${escapeHtml(q)}</button>`).join("");
-      button.textContent = mode === "agent" ? "실행" : "질문하기";
+      button.textContent = mode === "agent" ? "물어보기" : "질문하기";
+      updateMovieFilterLabel();
     }
     document.getElementById("mode-switch").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-mode]");
-      if (b) { setMode(b.dataset.mode); result.hidden = true; }
+      if (b) { abortActive(); setMode(b.dataset.mode); result.hidden = true; }
     });
     document.getElementById("examples").addEventListener("click", (e) => {
       const chip = e.target.closest(".chip");
@@ -76,14 +104,12 @@
       form.requestSubmit();
     });
 
-    // 영화 상세 화면의 "이 영화에 대해 AI에게 묻기"에서 넘어오면 그 영화 글 안에서만 찾는다.
     const params = new URLSearchParams(location.search);
-    let movieFilter = null;
     if (Number(params.get("movie_id")) > 0 && params.get("movie_title")) {
       movieFilter = { tmdb_id: Number(params.get("movie_id")), title: params.get("movie_title") };
-      filterBox.innerHTML = `<span class="muted">이 영화의 글에서만 찾기:</span>
-        <span class="movie-badge">🎬 ${escapeHtml(movieFilter.title)}</span>
-        <button type="button" class="btn" id="clear-filter">모든 글에서 찾기</button>`;
+      filterBox.innerHTML = `<span class="muted" id="movie-filter-label">이 영화의 글에서만 찾기:</span>
+        <span class="movie-badge">${icon("film", "sm")} ${escapeHtml(movieFilter.title)}</span>
+        <button type="button" class="btn" id="clear-filter">필터 해제</button>`;
       filterBox.hidden = false;
       document.getElementById("clear-filter").addEventListener("click", () => {
         movieFilter = null;
@@ -107,11 +133,11 @@
     function sourceItem(s) {
       return `<li class="${s.cited ? "" : "uncited"}">
         <a class="post-link" href="/posts/${encodeURIComponent(s.post_id)}">
-          <div class="post-title"><span class="cite-no">[${s.number}]</span> ${escapeHtml(s.title)}</div>
+          <div class="post-title"><span class="cite-no">[${s.number}]</span>${escapeHtml(s.title)}</div>
           <div class="post-meta">
-            ${s.movie ? `<span>🎬 ${escapeHtml(s.movie.title)}</span>` : ""}
+            ${s.movie ? `<span>${icon("film", "sm")} ${escapeHtml(s.movie.title)}</span>` : ""}
             <span>${formatDate(s.created_at)}</span>
-            <span>관련도 ${s.score.toFixed(2)}</span>
+            <span class="num">관련도 ${s.score.toFixed(2)}</span>
           </div>
         </a>
       </li>`;
@@ -120,31 +146,30 @@
     function renderResult(data) {
       const cited = data.sources.filter((s) => s.cited);
       const others = data.sources.filter((s) => !s.cited);
-      let html = `<p class="question">Q. ${escapeHtml(data.question)}</p>`;
+      let html = `<p class="question"><span>${escapeHtml(data.question)}</span></p>`;
 
       if (data.insufficient) {
         const writeUrl = `/write?title=${encodeURIComponent(data.question)}`
           + (movieFilter ? `&movie_id=${movieFilter.tmdb_id}&movie_title=${encodeURIComponent(movieFilter.title)}` : "");
         html += `<div class="message info">게시판에서 이 질문에 답할 만한 글을 찾지 못했습니다.
-          새 글로 질문을 올려 다른 사용자에게 물어보세요.</div>
-          <a class="btn primary" href="${writeUrl}">이 질문으로 새 글 쓰기</a>`;
+          새 글로 질문을 올려 다른 분들의 의견을 들어 보세요.</div>
+          <a class="btn primary" href="${writeUrl}">${icon("pen", "sm")} 이 질문으로 글쓰기</a>`;
       } else {
         html += `<div class="answer">${renderAnswer(data.answer, data.sources)}</div>`;
-        html += `<h2>답에 인용된 글</h2><ul class="post-list source-list">${cited.map(sourceItem).join("")}</ul>`;
+        html += `<h2>근거로 인용된 글</h2><ul class="post-list source-list">${cited.map(sourceItem).join("")}</ul>`;
         if (others.length) {
-          html += `<h2 class="muted-heading">함께 검색됐지만 인용되지 않은 글</h2>
+          html += `<h2 class="muted-heading">함께 찾았지만 인용되지 않은 글</h2>
             <ul class="post-list source-list">${others.map(sourceItem).join("")}</ul>`;
         }
       }
-      const meta = [data.model ? `답변 모델 ${data.model}` : "LLM 호출 없음(관련 글 없음)", `${(data.latency_ms / 1000).toFixed(1)}초`];
-      if (data.fallback_from.length) meta.push(`먼저 실패: ${data.fallback_from.join(", ")}`);
-      html += `<p class="muted answer-meta">${escapeHtml(meta.join(" · "))}</p>`;
+      const meta = [data.model ? `모델 ${data.model}` : "관련 글 없음", `${(data.latency_ms / 1000).toFixed(1)}초`];
+      if (data.fallback_from.length) meta.push(`전환 전 실패: ${data.fallback_from.join(", ")}`);
+      html += `<p class="answer-meta">${escapeHtml(meta.join(" · "))}</p>`;
       result.innerHTML = html;
     }
 
-    /** Agent 결과: 답변 + (있으면) 근거 글 + 공통 부분(tool, 실패, 실행 과정) */
     function renderAgent(question, r) {
-      let html = `<p class="question">Q. ${escapeHtml(question)} ${agentTypeBadge(r)}</p>`;
+      let html = `<p class="question"><span>${escapeHtml(question)}</span> ${agentTypeBadge(r)}</p>`;
       html += `<div class="answer">${renderMarkdownLite(r.answer)}</div>`;
       const a = r.artifacts || {};
       const posts = [];
@@ -153,8 +178,16 @@
       if (a.summarize_thread) posts.push([a.summarize_thread.post_id, a.summarize_thread.title]);
       const unique = [...new Map(posts).entries()];
       if (unique.length) {
-        html += `<h2>참고한 글</h2><ul class="candidate-list">${unique.map(([id, title]) =>
+        html += `<h2>참고한 게시글</h2><ul class="candidate-list">${unique.map(([id, title]) =>
           `<li><a href="/posts/${encodeURIComponent(id)}">${escapeHtml(title)}</a></li>`).join("")}</ul>`;
+      }
+      if (a.get_movie_info && a.get_movie_info.tmdb_id) {
+        const m = a.get_movie_info;
+        html += `<h2 style="margin-top:16px">참고한 영화 정보</h2>
+          <p><a class="ref-movie-strip" href="/movies/${encodeURIComponent(m.tmdb_id)}">
+            ${icon("film", "sm")} <strong>${escapeHtml(m.title)}</strong>
+            <span class="muted num">${escapeHtml(m.release_date || "개봉일 미정")} · 게시판 글 ${m.board_post_count ?? 0}개</span>
+          </a></p>`;
       }
       result.innerHTML = html + agentDetailsHtml(r);
     }
@@ -163,26 +196,41 @@
       e.preventDefault();
       const question = input.value.trim();
       if (!question) return;
+      abortActive();
+      const controller = new AbortController();
+      activeController = controller;
+      const runMode = mode;
       button.disabled = true;
-      button.textContent = mode === "agent" ? "실행 중…" : "찾는 중…";
+      button.textContent = runMode === "agent" ? "찾는 중…" : "찾는 중…";
       result.hidden = false;
-      result.innerHTML = mode === "agent"
-        ? `<p class="muted">요청을 분류하고 필요한 도구를 부르는 중입니다… (10~20초)</p>`
-        : `<p class="muted">게시글을 찾고 답을 만드는 중입니다…</p>`;
+      stopLoading = renderLoading(
+        result,
+        runMode === "agent"
+          ? "게시판과 영화 정보를 함께 찾아 정리하는 중입니다…"
+          : "관련 게시글을 찾아 답을 정리하는 중입니다…",
+        { timer: true, onCancel: () => abortActive("요청을 취소했습니다.") }
+      );
       try {
-        if (mode === "agent") {
+        if (runMode === "agent") {
           const request = movieFilter ? `${question} (영화: ${movieFilter.title})` : question;
-          renderAgent(question, await api("/api/agent/run", { method: "POST", body: { request } }));
+          const data = await api("/api/agent/run", { method: "POST", body: { request }, signal: controller.signal });
+          if (activeController === controller) renderAgent(question, data);
         } else {
           const body = { question };
           if (movieFilter) body.movie_id = movieFilter.tmdb_id;
-          renderResult(await api("/api/rag/ask", { method: "POST", body }));
+          const data = await api("/api/rag/ask", { method: "POST", body, signal: controller.signal });
+          if (activeController === controller) renderResult(data);
         }
       } catch (err) {
-        showMessage(result, err.message);
+        if (err?.name === "AbortError") return;
+        if (activeController === controller) showMessage(result, err.message);
       } finally {
-        button.disabled = false;
-        button.textContent = mode === "agent" ? "실행" : "질문하기";
+        if (activeController === controller) {
+          if (stopLoading) { stopLoading(); stopLoading = null; }
+          activeController = null;
+          button.disabled = false;
+          button.textContent = mode === "agent" ? "물어보기" : "질문하기";
+        }
       }
     });
 

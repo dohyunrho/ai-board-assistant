@@ -4,20 +4,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>영화 · 영화 게시판</title>
+  <script>try{if(localStorage.getItem("theme")==="light")document.documentElement.dataset.theme="light"}catch{}</script>
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
   <header id="site-header"></header>
-  <main>
-    <p><a href="/movies" class="muted">← 영화 탐색</a></p>
+  <main class="medium">
+    <a href="/movies" class="back-link" id="back-link">영화 탐색</a>
     <div id="status"></div>
-    <section class="card" id="movie-info"></section>
-    <section class="card">
-      <div class="page-head">
-        <h2 style="margin:0">이 영화에 관한 게시글 <span id="post-count" class="muted"></span></h2>
+
+    <section class="movie-hero-card" id="movie-info" hidden></section>
+
+    <section style="margin-top:32px" id="posts-section" hidden>
+      <div class="page-head subtle">
+        <h2 style="margin:0">이 영화에 관한 이야기 <span id="post-count" class="muted num"></span></h2>
         <div class="actions">
-          <a class="btn" id="ask-link" hidden>✨ 이 영화에 대해 AI에게 묻기</a>
-          <a class="btn primary" id="write-link" hidden>이 영화로 글쓰기</a>
+          <a class="btn" id="ask-link" hidden></a>
+          <a class="btn primary" id="write-link" hidden></a>
         </div>
       </div>
       <ul id="post-list" class="post-list"></ul>
@@ -28,6 +31,7 @@
   <script src="/static/js/common.js"></script>
   <script>
     renderLayout("movies");
+    document.getElementById("back-link").innerHTML = `${icon("arrow-left", "sm")} 영화 탐색`;
 
     const tmdbId = Number(location.pathname.split("/").pop());
     const status = document.getElementById("status");
@@ -35,6 +39,10 @@
 
     function renderInfo(m) {
       document.title = `${m.title} · 영화 게시판`;
+      if (m.poster_url && /^https:\/\/image\.tmdb\.org\//.test(m.poster_url)) {
+        infoBox.style.setProperty("--backdrop", `url("${encodeURI(m.poster_url)}")`);
+        infoBox.classList.add("has-backdrop");
+      }
       const rows = [
         ["개봉일", m.release_date || "미정"],
         ["장르", m.genres.join(", ") || "-"],
@@ -45,14 +53,16 @@
       ];
       infoBox.innerHTML = `
         <div class="movie-hero">
-          ${m.poster_url ? `<img src="${escapeHtml(m.poster_url)}" alt="">` : ""}
+          ${m.poster_url ? `<img src="${escapeHtml(m.poster_url)}" alt="${escapeHtml(m.title)} 포스터">` : ""}
           <div>
+            ${m.vote_average ? `<div class="hero-rating">${icon("star", "sm")} ${m.vote_average.toFixed(1)} <span class="muted" style="font-weight:500">/ 10 · TMDB</span></div>` : ""}
             <h1>${escapeHtml(m.title)}</h1>
-            ${m.original_title && m.original_title !== m.title ? `<div class="muted">${escapeHtml(m.original_title)}</div>` : ""}
+            ${m.original_title && m.original_title !== m.title ? `<div class="orig-title">${escapeHtml(m.original_title)}</div>` : ""}
             <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${escapeHtml(v)}</dd>`).join("")}</dl>
-            <p>${escapeHtml(m.overview || "줄거리 정보가 없습니다.")}</p>
+            <p class="overview">${escapeHtml(m.overview || "등록된 줄거리 정보가 없습니다.")}</p>
           </div>
         </div>`;
+      infoBox.hidden = false;
     }
 
     function renderPosts(posts) {
@@ -65,32 +75,37 @@
                 <div class="post-meta"><span>${escapeHtml(p.author)}</span><span>${formatDate(p.created_at)}</span></div>
               </a>
             </li>`).join("")
-        : `<li class="muted" style="padding:12px 4px">아직 이 영화에 관한 글이 없습니다.</li>`;
+        : `<li class="muted" style="padding:18px 4px">아직 이 영화에 관한 글이 없습니다. 첫 이야기를 남겨 보세요.</li>`;
+      document.getElementById("posts-section").hidden = false;
     }
 
     async function load() {
+      const stopLoading = renderLoading(status, "영화 정보를 불러오는 중입니다…");
       try {
         const { movie, tmdb_error, posts } = await api(`/api/movies/${tmdbId}`);
+        status.innerHTML = "";
         if (movie) {
           renderInfo(movie);
         } else {
-          infoBox.hidden = true;
           showMessage(status, `영화 정보를 불러오지 못했습니다: ${tmdb_error.message}`);
         }
         renderPosts(posts);
 
-        // 글쓰기 화면에 영화를 미리 선택해서 넘긴다. 제목을 모르면 버튼을 숨긴다.
         const title = movie?.title || posts[0]?.movie?.title;
         if (title) {
           const link = document.getElementById("write-link");
           link.href = `/write?movie_id=${tmdbId}&movie_title=${encodeURIComponent(title)}`;
+          link.innerHTML = `${icon("pen", "sm")} 이 영화로 글쓰기`;
           link.hidden = false;
           const askLink = document.getElementById("ask-link");
           askLink.href = `/assistant?movie_id=${tmdbId}&movie_title=${encodeURIComponent(title)}`;
+          askLink.innerHTML = `${icon("chat", "sm")} 이 영화 물어보기`;
           askLink.hidden = false;
         }
       } catch (err) {
         showMessage(status, err.message);
+      } finally {
+        stopLoading();
       }
     }
 

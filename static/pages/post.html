@@ -4,55 +4,65 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>게시글 · 영화 게시판</title>
+  <script>try{if(localStorage.getItem("theme")==="light")document.documentElement.dataset.theme="light"}catch{}</script>
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
   <header id="site-header"></header>
-  <main>
+  <main class="narrow">
+    <a href="/" class="back-link" id="back-link">게시판 목록</a>
     <div id="status"></div>
+
     <div id="content" hidden>
-      <article class="card">
-        <div class="page-head" style="margin-bottom:0;align-items:flex-start">
+      <article class="article-shell">
+        <div class="article-head">
+          <div id="movie-eyebrow"></div>
           <h1 id="title"></h1>
-          <div class="actions">
-            <a class="btn" id="edit-link">수정</a>
-            <button type="button" class="btn danger" id="delete-toggle">삭제</button>
+          <div class="article-meta-bar">
+            <div class="post-meta" id="meta" style="margin:0"></div>
+            <div class="actions">
+              <a class="link-btn" id="edit-link">수정</a>
+              <button type="button" class="link-btn" id="delete-toggle">삭제</button>
+            </div>
           </div>
+          <form id="delete-form" class="password-box" hidden>
+            <span>글을 지우려면 작성할 때 정한 비밀번호를 입력하세요. 지운 글은 되돌릴 수 없습니다.</span>
+            <div class="row">
+              <input type="password" id="delete-password" placeholder="비밀번호" autocomplete="off" required>
+              <button type="submit" class="btn danger">삭제</button>
+              <button type="button" class="btn" id="delete-cancel">취소</button>
+            </div>
+            <div id="delete-status"></div>
+          </form>
         </div>
-        <div class="post-meta" id="meta"></div>
-        <form id="delete-form" class="password-box" hidden>
-          <span>글을 지우려면 작성할 때 정한 비밀번호를 입력하세요. 지운 글은 되돌릴 수 없습니다.</span>
-          <div class="row">
-            <input type="password" id="delete-password" placeholder="비밀번호" autocomplete="off" required>
-            <button type="submit" class="btn danger">삭제</button>
-            <button type="button" class="btn" id="delete-cancel">취소</button>
-          </div>
-          <div id="delete-status"></div>
-        </form>
-        <div id="movie-card" style="margin-top:16px"></div>
+
+        <div id="movie-card" style="margin-top:20px"></div>
         <div class="post-body" id="body"></div>
         <div id="tags"></div>
       </article>
 
-      <section class="card">
+      <section class="summary-callout">
         <div class="ai-box">
-          <button class="btn" id="ai-summary">✨ AI 요약</button>
-          <span class="muted">Agent가 게시글과 댓글 흐름을 요약합니다</span>
+          <div class="ai-box-copy">
+            <strong>토론 요약</strong>
+            <span class="muted">본문과 댓글에서 오간 주요 의견과 흐름을 간추려 드립니다.</span>
+          </div>
+          <button class="btn" id="ai-summary">요약 보기</button>
         </div>
-        <div id="ai-summary-result" style="margin-top:12px" hidden></div>
+        <div id="ai-summary-result" style="margin-top:16px" hidden aria-live="polite"></div>
       </section>
 
-      <section class="card">
-        <h2>댓글 <span id="comment-count" class="muted"></span></h2>
+      <section class="comments-section">
+        <h2>댓글 <span id="comment-count" class="muted num"></span></h2>
         <div id="comments"></div>
-        <form id="comment-form" class="comment-form" style="margin-top:16px">
+        <form id="comment-form" class="comment-form" style="margin-top:20px">
           <div id="comment-status"></div>
           <div class="row">
             <input type="text" id="comment-author" placeholder="작성자 (비우면 익명)" maxlength="30">
-            <input type="password" id="comment-password" placeholder="비밀번호 (수정·삭제용)" maxlength="64" autocomplete="new-password">
+            <input type="password" id="comment-password" placeholder="비밀번호 (4~64자, 수정·삭제용)" minlength="4" maxlength="64" autocomplete="new-password" required>
           </div>
-          <textarea id="comment-body" placeholder="댓글을 입력하세요" maxlength="1000"></textarea>
-          <div class="form-actions" style="margin-top:8px">
+          <textarea id="comment-body" placeholder="생각이나 해석을 남겨 보세요" maxlength="1000" required></textarea>
+          <div class="form-actions" style="margin-top:10px">
             <button class="btn primary" type="submit">댓글 등록</button>
           </div>
         </form>
@@ -64,9 +74,11 @@
   <script src="/static/js/common.js"></script>
   <script>
     renderLayout("board");
+    document.getElementById("back-link").innerHTML = `${icon("arrow-left", "sm")} 게시판 목록`;
 
     const postId = location.pathname.split("/").pop();
     const status = document.getElementById("status");
+    const updateCommentCount = bindCharCount(document.getElementById("comment-body"), 1000);
 
     const edited = (item) => (item.updated_at ? ` <span class="edited">(수정됨 ${formatDate(item.updated_at)})</span>` : "");
     let comments = [];
@@ -87,7 +99,7 @@
               <p>${escapeHtml(c.body)}</p>
               <div class="comment-editor"></div>
             </div>`).join("")
-        : `<p class="muted">첫 댓글을 남겨 보세요.</p>`;
+        : `<p class="muted">아직 댓글이 없습니다. 첫 의견을 남겨 보세요.</p>`;
     }
 
     // 댓글의 수정/삭제를 누르면 그 댓글 아래에 비밀번호 입력 칸을 연다.
@@ -109,7 +121,7 @@
           <div class="editor-status"></div>
         </form>`;
       const form = editor.querySelector("form");
-      if (isEdit) form.body.value = comment.body; // 값은 textContent처럼 들어가므로 이스케이프가 필요 없다
+      if (isEdit) form.body.value = comment.body;
       form.password.focus();
       form.querySelector("[data-cancel]").onclick = () => (editor.innerHTML = "");
       form.onsubmit = async (ev) => {
@@ -133,13 +145,13 @@
       box.innerHTML = `<div class="movie-card"><div>${movieBadge(movie)}</div></div>`;
       try {
         const { movie: info } = await api(`/api/movies/${movie.tmdb_id}`);
-        if (!info) return; // TMDB를 못 부르면 영화 제목 배지만 남긴다.
+        if (!info) return;
         box.innerHTML = `
           <a class="movie-card" href="/movies/${info.tmdb_id}">
             ${info.poster_url ? `<img src="${escapeHtml(info.poster_url)}" alt="">` : ""}
             <div>
               <div class="title">${escapeHtml(info.title)}</div>
-              <div class="muted">${escapeHtml(info.release_date || "개봉일 미정")} · ${escapeHtml(info.genres.join(", "))}</div>
+              <div class="muted num">${escapeHtml(info.release_date || "개봉일 미정")} · ${escapeHtml(info.genres.join(", ") || "-")}</div>
               <div class="muted">감독 ${escapeHtml(info.directors.join(", ") || "-")}</div>
             </div>
           </a>`;
@@ -149,9 +161,14 @@
     }
 
     async function load() {
+      const stopLoading = renderLoading(status, "게시글을 불러오는 중입니다…");
       try {
         const post = await api(`/api/posts/${postId}`);
+        status.innerHTML = "";
         document.title = `${post.title} · 영화 게시판`;
+        if (post.movie) {
+          document.getElementById("movie-eyebrow").innerHTML = movieBadge(post.movie);
+        }
         document.getElementById("title").textContent = post.title;
         document.getElementById("meta").innerHTML =
           `<span>${escapeHtml(post.author)}</span><span>${formatDate(post.created_at)}${edited(post)}</span>`;
@@ -163,27 +180,41 @@
         document.getElementById("content").hidden = false;
       } catch (err) {
         showMessage(status, err.message);
+      } finally {
+        stopLoading();
       }
     }
 
-    // AI 요약: Agent에 보고 있는 글 ID를 함께 넘긴다 → '댓글 요약'으로 분류되어 summarize_thread를 부른다
+    // 토론 요약: Agent에 보고 있는 글 ID를 함께 넘긴다
+    let summaryController = null;
     document.getElementById("ai-summary").addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       const box = document.getElementById("ai-summary-result");
+      if (summaryController) summaryController.abort();
+      const controller = new AbortController();
+      summaryController = controller;
       btn.disabled = true;
       btn.textContent = "요약하는 중…";
       box.hidden = false;
-      box.innerHTML = `<p class="muted">글과 댓글을 읽고 요약하는 중입니다… (10초 안팎)</p>`;
+      const stopLoading = renderLoading(
+        box,
+        "글과 댓글 흐름을 정리하는 중입니다…",
+        { timer: true, onCancel: () => { controller.abort(); showMessage(box, "요약을 취소했습니다.", "info"); } }
+      );
       try {
         const r = await api("/api/agent/run", {
-          method: "POST", body: { request: "이 게시글의 댓글 흐름을 요약해 줘", post_id: postId },
+          method: "POST", body: { request: "이 게시글의 댓글 흐름을 요약해 줘", post_id: postId }, signal: controller.signal,
         });
         box.innerHTML = `<div class="answer">${renderMarkdownLite(r.answer)}</div>` + agentDetailsHtml(r);
       } catch (err) {
-        showMessage(box, err.message);
+        if (err?.name !== "AbortError") showMessage(box, err.message);
       } finally {
-        btn.disabled = false;
-        btn.textContent = "✨ AI 요약";
+        stopLoading();
+        if (summaryController === controller) {
+          summaryController = null;
+          btn.disabled = false;
+          btn.textContent = "요약 보기";
+        }
       }
     });
 
@@ -205,6 +236,7 @@
         renderComments(post.comments);
         document.getElementById("comment-body").value = "";
         document.getElementById("comment-password").value = "";
+        updateCommentCount();
       } catch (err) {
         showMessage(commentStatus, err.message);
       } finally {
@@ -212,7 +244,6 @@
       }
     });
 
-    // 글 삭제: 비밀번호 칸을 열고, 맞으면 목록으로 돌아간다.
     const deleteForm = document.getElementById("delete-form");
     document.getElementById("delete-toggle").onclick = () => {
       deleteForm.hidden = false;

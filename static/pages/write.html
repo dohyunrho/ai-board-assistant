@@ -4,17 +4,25 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>글쓰기 · 영화 게시판</title>
+  <script>try{if(localStorage.getItem("theme")==="light")document.documentElement.dataset.theme="light"}catch{}</script>
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
   <header id="site-header"></header>
-  <main>
-    <h1 style="margin-bottom:16px" id="page-title">글쓰기</h1>
+  <main class="narrow">
+    <div class="page-head">
+      <div>
+        <div class="eyebrow" id="page-eyebrow">New Entry</div>
+        <h1 id="page-title">글쓰기</h1>
+        <p class="lead">영화에 대한 질문, 결말 해석, 관람 기록을 남겨 보세요.</p>
+      </div>
+    </div>
+
     <form id="write-form" class="card" autocomplete="off">
       <div id="status"></div>
 
       <div class="form-row">
-        <label for="movie-search">영화 <span class="hint">선택 사항 · 제목을 입력하면 TMDB에서 찾아 줍니다</span></label>
+        <label for="movie-search">관련 영화 <span class="hint">선택 사항 · 제목을 입력하면 작품을 찾아 연결합니다</span></label>
         <div class="autocomplete">
           <input type="text" id="movie-search" placeholder="예: 인셉션">
           <div id="suggestions" class="suggestions" hidden></div>
@@ -24,38 +32,38 @@
 
       <div class="form-row">
         <label for="title">제목</label>
-        <input type="text" id="title" maxlength="100" required>
+        <input type="text" id="title" maxlength="100" placeholder="이야기의 핵심이 드러나는 제목" required>
       </div>
 
       <div class="form-row">
-        <label for="author">작성자 <span class="hint">비우면 익명</span></label>
+        <label for="author">작성자 <span class="hint">비우면 익명으로 등록</span></label>
         <input type="text" id="author" maxlength="30">
       </div>
 
       <div class="form-row">
-        <label for="password" id="password-label">비밀번호 <span class="hint">글을 수정·삭제할 때 필요합니다 (4~64자)</span></label>
+        <label for="password" id="password-label">비밀번호 <span class="hint">나중에 글을 수정·삭제할 때 필요합니다 (4~64자)</span></label>
         <input type="password" id="password" minlength="4" maxlength="64" autocomplete="new-password" required>
       </div>
 
       <div class="form-row">
         <label for="tags">태그 <span class="hint">쉼표로 구분, 최대 5개 (예: 결말해석, SF)</span></label>
-        <input type="text" id="tags">
+        <input type="text" id="tags" placeholder="결말해석, 관람후기">
       </div>
 
       <div class="form-row">
         <label for="body">본문</label>
-        <textarea id="body" maxlength="5000" required></textarea>
+        <textarea id="body" maxlength="5000" placeholder="본문을 입력하세요" required></textarea>
       </div>
 
       <div class="form-actions">
-        <button type="button" class="btn" id="ai-check" title="비슷한 글이 있는지 보고, 더 나은 제목과 태그를 추천합니다">✨ AI로 점검</button>
+        <button type="button" class="btn" id="ai-check" title="비슷한 글이 있는지 찾고 제목과 태그를 다듬어 드립니다">올리기 전 점검</button>
         <a class="btn" id="cancel-edit" hidden>취소</a>
         <button type="submit" class="btn primary">저장</button>
       </div>
     </form>
 
-    <!-- "AI로 점검" 결과: Agent가 중복 확인, 제목·태그 추천을 한다. 아무것도 저장하지 않는다. -->
-    <section id="check-panel" class="card check-panel" hidden></section>
+    <!-- 점검 결과 시트: 중복 확인, 제목·태그 제안. 입력칸만 바꾸고 직접 저장한다. -->
+    <section id="check-panel" class="card check-panel" hidden aria-live="polite"></section>
   </main>
   <footer id="site-footer"></footer>
 
@@ -66,13 +74,27 @@
     const searchInput = document.getElementById("movie-search");
     const suggestions = document.getElementById("suggestions");
     const selectedBox = document.getElementById("selected-movie");
+    const updateTitleCount = bindCharCount(document.getElementById("title"), 100);
+    const updateBodyCount = bindCharCount(document.getElementById("body"), 5000);
     let selectedMovie = null; // {tmdb_id, title}
     let debounceTimer = null;
     let lastQuery = "";
+    let currentMovies = [];
+    let activeSuggestion = -1;
+
+    function setActiveSuggestion(index) {
+      const buttons = suggestions.querySelectorAll("button");
+      if (!buttons.length) { activeSuggestion = -1; return; }
+      activeSuggestion = ((index % buttons.length) + buttons.length) % buttons.length;
+      buttons.forEach((b, i) => b.classList.toggle("active", i === activeSuggestion));
+      buttons[activeSuggestion].scrollIntoView({ block: "nearest" });
+    }
 
     function setMovie(movie) {
       selectedMovie = movie;
       suggestions.hidden = true;
+      currentMovies = [];
+      activeSuggestion = -1;
       if (!movie) {
         selectedBox.innerHTML = "";
         searchInput.hidden = false;
@@ -82,7 +104,7 @@
       searchInput.hidden = true;
       selectedBox.innerHTML = `
         <div class="selected-movie">
-          <span class="movie-badge">🎬 ${escapeHtml(movie.title)}</span>
+          <span class="movie-badge">${icon("film", "sm")} ${escapeHtml(movie.title)}</span>
           <button type="button" class="btn" id="clear-movie">선택 해제</button>
         </div>`;
       document.getElementById("clear-movie").onclick = () => setMovie(null);
@@ -92,14 +114,16 @@
       lastQuery = q;
       try {
         const { movies } = await api(`/api/movies/search?q=${encodeURIComponent(q)}`);
-        if (q !== lastQuery) return; // 더 늦게 입력한 검색어의 결과만 보여 준다
+        if (q !== lastQuery) return;
+        currentMovies = movies;
+        activeSuggestion = -1;
         suggestions.innerHTML = movies.length
           ? movies.map((m, i) => `
               <button type="button" data-index="${i}">
                 ${m.poster_url ? `<img src="${escapeHtml(m.poster_url)}" alt="">` : `<span class="no-poster"></span>`}
                 <span>
                   <strong>${escapeHtml(m.title)}</strong>
-                  <span class="muted">${escapeHtml((m.release_date || "").slice(0, 4))}</span><br>
+                  <span class="muted num">${escapeHtml((m.release_date || "").slice(0, 4))}</span><br>
                   <span class="muted">${escapeHtml(m.original_title || "")}</span>
                 </span>
               </button>`).join("")
@@ -111,6 +135,8 @@
           };
         });
       } catch (err) {
+        currentMovies = [];
+        activeSuggestion = -1;
         suggestions.innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
       }
       suggestions.hidden = false;
@@ -121,40 +147,60 @@
       const q = searchInput.value.trim();
       if (!q) {
         suggestions.hidden = true;
+        currentMovies = [];
+        activeSuggestion = -1;
         return;
       }
-      // 글자를 칠 때마다 부르지 않고, 입력이 0.3초 멈추면 검색한다.
       debounceTimer = setTimeout(() => searchMovies(q), 300);
+    });
+
+    searchInput.addEventListener("keydown", (e) => {
+      if (suggestions.hidden || !currentMovies.length) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setActiveSuggestion(activeSuggestion + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setActiveSuggestion(activeSuggestion <= 0 ? currentMovies.length - 1 : activeSuggestion - 1);
+      } else if (e.key === "Enter" && activeSuggestion >= 0) {
+        e.preventDefault();
+        const m = currentMovies[activeSuggestion];
+        if (m) setMovie({ tmdb_id: m.tmdb_id, title: m.title });
+      } else if (e.key === "Escape") {
+        suggestions.hidden = true;
+        activeSuggestion = -1;
+      }
     });
 
     document.addEventListener("click", (e) => {
       if (!e.target.closest(".autocomplete")) suggestions.hidden = true;
     });
 
-    // 영화 상세 화면의 "이 영화로 글쓰기"에서 넘어온 경우
     const params = new URLSearchParams(location.search);
     const presetId = Number(params.get("movie_id"));
     if (presetId > 0 && params.get("movie_title")) {
       setMovie({ tmdb_id: presetId, title: params.get("movie_title") });
     }
-    // AI 도우미가 답을 못 찾았을 때 "이 질문으로 새 글 쓰기"에서 넘어온 경우
     if (params.get("title")) {
       document.getElementById("title").value = params.get("title").slice(0, 100);
+      updateTitleCount();
     }
 
-    // 상세 화면의 "수정"에서 넘어온 경우: 기존 글을 불러와 채운다. 작성자는 바꾸지 않는다.
     const editId = params.get("edit");
     async function loadForEdit() {
       const status = document.getElementById("status");
       try {
         const post = await api(`/api/posts/${encodeURIComponent(editId)}`);
         document.title = "글 수정 · 영화 게시판";
+        document.getElementById("page-eyebrow").textContent = "Edit Entry";
         document.getElementById("page-title").textContent = "글 수정";
         document.getElementById("title").value = post.title;
         document.getElementById("author").value = post.author;
         document.getElementById("author").disabled = true;
         document.getElementById("tags").value = post.tags.join(", ");
         document.getElementById("body").value = post.body;
+        updateTitleCount();
+        updateBodyCount();
         document.getElementById("password-label").innerHTML =
           `비밀번호 <span class="hint">글을 쓸 때 정한 비밀번호</span>`;
         setMovie(post.movie || null);
@@ -168,20 +214,20 @@
     }
     if (editId) loadForEdit();
 
-    // ---------- AI로 점검 (Day 5 통합 시나리오) ----------
+    // ---------- 올리기 전 점검 ----------
     const checkButton = document.getElementById("ai-check");
     const panel = document.getElementById("check-panel");
     const VERDICT_TEXT = {
-      duplicate: "거의 같은 글이 이미 있어요",
-      related: "관련 글이 있어요",
-      new: "비슷한 글이 없어요",
+      duplicate: "비슷한 내용의 글이 이미 올라와 있습니다",
+      related: "먼저 읽어 볼 만한 관련 글이 있습니다",
+      new: "비슷한 글이 없어 새 글로 올리기 좋습니다",
     };
 
     function candidateList(dup) {
       if (!dup.candidates.length) return "";
       return `<ul class="candidate-list">${dup.candidates.map((c) => `
         <li><a href="/posts/${encodeURIComponent(c.post_id)}" target="_blank" rel="noopener">${escapeHtml(c.title)}</a>
-          <span class="muted">${c.movie_title ? "🎬 " + escapeHtml(c.movie_title) + " · " : ""}유사도 ${c.score.toFixed(2)}${c.level === "duplicate" ? " · 거의 같음" : ""}</span></li>`).join("")}
+          <span class="muted num">${c.movie_title ? escapeHtml(c.movie_title) + " · " : ""}유사도 ${c.score.toFixed(2)}${c.level === "duplicate" ? " · 거의 같음" : ""}</span></li>`).join("")}
       </ul>`;
     }
 
@@ -190,17 +236,17 @@
       const dup = a.detect_duplicate;
       const draft = a.create_post_draft;
       const tags = (a.suggest_tags && a.suggest_tags.tags) || (draft && draft.tags) || [];
-      let html = `<h2 style="margin-top:0">✨ AI 점검 결과 ${agentTypeBadge(r)}</h2>`;
+      let html = `<h2 style="margin-top:0">점검 결과 ${agentTypeBadge(r)}</h2>`;
       if (dup) {
         html += `<div class="verdict ${escapeHtml(dup.verdict)}">${escapeHtml(VERDICT_TEXT[dup.verdict] || dup.verdict)}</div>`;
         html += candidateList(dup);
       }
-      if (r.answer) html += `<h3>AI 의견</h3><div class="answer">${renderMarkdownLite(r.answer)}</div>`;
+      if (r.answer) html += `<h3>의견</h3><div class="answer">${renderMarkdownLite(r.answer)}</div>`;
       if (draft) {
-        html += `<h3>개선된 제목</h3>
+        html += `<h3>제안 제목</h3>
           <div class="suggest-row"><div class="value" id="suggested-title">${escapeHtml(draft.title)}</div>
             <button type="button" class="btn" id="apply-title">제목에 적용</button></div>
-          <details style="margin-top:8px"><summary class="muted">초안 본문 보기</summary>
+          <details style="margin-top:10px"><summary class="muted">다듬은 본문 초안 보기</summary>
             <div class="value" style="white-space:pre-wrap;margin:8px 0">${escapeHtml(draft.body)}</div>
             <button type="button" class="btn" id="apply-body">본문을 초안으로 바꾸기</button></details>`;
       }
@@ -209,21 +255,46 @@
           <div class="suggest-row"><div class="value">${tags.map((t) => "#" + escapeHtml(t)).join(" ")}</div>
             <button type="button" class="btn" id="apply-tags">태그에 적용</button></div>`;
       }
-      html += `<p class="muted">AI는 글을 저장하지 않습니다. 적용 버튼은 입력칸만 바꾸고, 저장은 직접 눌러야 합니다.</p>`;
+      html += `<p class="muted" style="margin-top:14px">제안은 입력칸에만 반영되며, 위 저장 버튼을 눌러야 글이 등록됩니다.</p>`;
       html += agentDetailsHtml(r);
       panel.innerHTML = html;
 
-      // 적용 버튼: 입력칸의 value만 바꾼다 (value는 글자로만 들어가므로 이스케이프가 필요 없다)
+      function markApplied(btn, targetEl) {
+        const prev = btn.dataset.origLabel || btn.textContent;
+        btn.dataset.origLabel = prev;
+        btn.innerHTML = `${icon("check", "sm")} 적용됨`;
+        btn.classList.add("applied");
+        targetEl.classList.remove("field-flash");
+        void targetEl.offsetWidth;
+        targetEl.classList.add("field-flash");
+        clearTimeout(btn._timer);
+        btn._timer = setTimeout(() => { btn.textContent = prev; btn.classList.remove("applied"); }, 1800);
+      }
+
       const titleBtn = document.getElementById("apply-title");
-      if (titleBtn) titleBtn.onclick = () => { document.getElementById("title").value = draft.title.slice(0, 100); };
+      if (titleBtn) titleBtn.onclick = () => {
+        const el = document.getElementById("title");
+        el.value = draft.title.slice(0, 100);
+        updateTitleCount();
+        markApplied(titleBtn, el);
+      };
       const bodyBtn = document.getElementById("apply-body");
       if (bodyBtn) bodyBtn.onclick = () => {
-        if (confirm("지금 쓴 본문을 AI 초안으로 바꿀까요?")) document.getElementById("body").value = draft.body;
+        if (!confirm("지금 쓴 본문을 다듬은 초안으로 바꿀까요?")) return;
+        const el = document.getElementById("body");
+        el.value = draft.body;
+        updateBodyCount();
+        markApplied(bodyBtn, el);
       };
       const tagsBtn = document.getElementById("apply-tags");
-      if (tagsBtn) tagsBtn.onclick = () => { document.getElementById("tags").value = tags.slice(0, 5).join(", "); };
+      if (tagsBtn) tagsBtn.onclick = () => {
+        const el = document.getElementById("tags");
+        el.value = tags.slice(0, 5).join(", ");
+        markApplied(tagsBtn, el);
+      };
     }
 
+    let checkController = null;
     checkButton.addEventListener("click", async () => {
       const title = document.getElementById("title").value.trim();
       const body = document.getElementById("body").value.trim();
@@ -232,24 +303,34 @@
         showMessage(panel, "제목이나 본문을 먼저 써 주세요.");
         return;
       }
+      if (checkController) checkController.abort();
+      const controller = new AbortController();
+      checkController = controller;
       checkButton.disabled = true;
       checkButton.textContent = "점검하는 중…";
-      panel.innerHTML = `<p class="muted">비슷한 글을 찾고 제목과 태그를 고르는 중입니다… (10~20초)</p>`;
+      const stopLoading = renderLoading(
+        panel,
+        "비슷한 글을 찾고 제목과 태그를 검토하는 중입니다…",
+        { timer: true, onCancel: () => { controller.abort(); showMessage(panel, "점검을 취소했습니다.", "info"); } }
+      );
       panel.scrollIntoView({ behavior: "smooth", block: "start" });
       const movie = selectedMovie ? ` 영화는 '${selectedMovie.title}'이다.` : "";
+      const payload = {
+        request: `작성 중인 이 글을 게시판에 올려도 될지 비슷한 글이 있는지 점검하고, 더 나은 제목과 태그를 추천해 줘.${movie}`,
+        draft: { title, body },
+      };
+      if (editId) payload.post_id = editId;
       try {
-        renderCheck(await api("/api/agent/run", {
-          method: "POST",
-          body: {
-            request: `작성 중인 이 글을 게시판에 올려도 될지 비슷한 글이 있는지 점검하고, 더 나은 제목과 태그를 추천해 줘.${movie}`,
-            draft: { title, body },
-          },
-        }));
+        renderCheck(await api("/api/agent/run", { method: "POST", body: payload, signal: controller.signal }));
       } catch (err) {
-        showMessage(panel, err.message);
+        if (err?.name !== "AbortError") showMessage(panel, err.message);
       } finally {
-        checkButton.disabled = false;
-        checkButton.textContent = "✨ AI로 점검";
+        stopLoading();
+        if (checkController === controller) {
+          checkController = null;
+          checkButton.disabled = false;
+          checkButton.textContent = "올리기 전 점검";
+        }
       }
     });
 
