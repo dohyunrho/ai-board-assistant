@@ -6,7 +6,9 @@
 - 실패하면 TMDBError를 던지고, 메시지는 사용자에게 그대로 보여 줘도 되는 문장으로 쓴다.
 """
 import os
+import threading
 import time
+from collections import OrderedDict
 from datetime import date
 
 import requests
@@ -14,8 +16,10 @@ import requests
 BASE_URL = "https://api.themoviedb.org/3"
 POSTER_URL = "https://image.tmdb.org/t/p/w342"
 TIMEOUT_SECONDS = 5
+MAX_CACHE_SIZE = 256
 
-_cache = {}  # (path, params) -> (만료 시각, 응답 JSON)
+_cache = OrderedDict()  # (path, params) -> (만료 시각, 응답 JSON)
+_cache_lock = threading.Lock()
 
 
 class TMDBError(Exception):
@@ -40,12 +44,38 @@ def _auth():
     return {}, {"api_key": key}
 
 
+def _cache_get(cache_key):
+    now = time.time()
+    with _cache_lock:
+        cached = _cache.get(cache_key)
+        if not cached:
+            return None
+        if cached[0] <= now:
+            _cache.pop(cache_key, None)
+            return None
+        _cache.move_to_end(cache_key)
+        return cached[1]
+
+
+def _cache_set(cache_key, data, ttl):
+    now = time.time()
+    with _cache_lock:
+        _cache[cache_key] = (now + ttl, data)
+        _cache.move_to_end(cache_key)
+        if len(_cache) > MAX_CACHE_SIZE:
+            expired = [k for k, (exp, _) in _cache.items() if exp <= now]
+            for k in expired:
+                _cache.pop(k, None)
+            while len(_cache) > MAX_CACHE_SIZE:
+                _cache.popitem(last=False)
+
+
 def _get(path, params=None, ttl=3600):
     params = {"language": "ko-KR", **(params or {})}
     cache_key = (path, tuple(sorted(params.items())))
-    cached = _cache.get(cache_key)
-    if cached and cached[0] > time.time():
-        return cached[1]
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
 
     headers, auth_params = _auth()
     try:
@@ -71,7 +101,7 @@ def _get(path, params=None, ttl=3600):
         raise TMDBError(f"TMDB 오류가 발생했습니다 (HTTP {resp.status_code}).", 502)
 
     data = resp.json()
-    _cache[cache_key] = (time.time() + ttl, data)
+    _cache_set(cache_key, data, ttl)
     return data
 
 
@@ -113,10 +143,16 @@ def upcoming(limit=20):
 
 
 def movie_detail(tmdb_id):
-    """상세 정보 + 감독, 주요 출연진."""
+    """상세 정보 + 감독, 주요 출연진. 한국어 줄거리가 비어 있으면 영어 줄거리를 보조로 가져온다."""
     m = _get(f"/movie/{tmdb_id}", {"append_to_response": "credits"}, ttl=86400)
     credits = m.get("credits", {})
     data = _summary(m)
+    if not data["overview"]:
+        try:
+            en = _get(f"/movie/{tmdb_id}", {"language": "en-US"}, ttl=86400)
+            data["overview"] = en.get("overview") or ""
+        except TMDBError:
+            pass
     data.update({
         "genres": [g["name"] for g in m.get("genres", [])],
         "runtime": m.get("runtime"),

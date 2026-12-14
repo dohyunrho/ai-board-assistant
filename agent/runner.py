@@ -18,6 +18,7 @@
     실행 로그 → _log_run()
 """
 import json
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +30,7 @@ from agent.mcp_client import MCPUnavailable, shared_connection
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_LOG = ROOT / "logs" / "agent_runs.jsonl"
+_log_lock = threading.Lock()
 
 MAX_STEPS = 4              # tool을 부를 수 있는 차례 수 (한 차례에 여러 tool을 동시에 부를 수 있다)
 MAX_CALLS_PER_STEP = 6     # 한 차례에 실행할 tool 수 상한 (기능 C: 상영작 5편 + 여유)
@@ -41,16 +43,20 @@ ALL_TOOLS = ["search_posts", "get_post", "ask_board", "summarize_thread", "sugge
 TYPES = {
     "board_qa": {
         "label": "게시판 질문 답변",
-        "describe": "영화 내용·해석·정보를 묻거나 게시판에서 글을 찾아 달라는 요청. 예: 인셉션 결말 해석한 글 찾아줘",
+        "describe": "영화 줄거리·기본 정보(감독·출연·개봉일 등)나 게시판의 의견·해석·글을 묻는 요청. 예: 인터스텔라 줄거리 알려줘, 인셉션 결말 해석한 글 찾아줘",
         "tools": ["ask_board", "search_posts", "get_post", "get_movie_info"],
-        "guide": "ask_board로 게시글을 근거로 답한다. insufficient가 true면 게시판에 근거가 없다고 말하고 지어내지 않는다. "
-                 "영화 기본 정보(감독, 개봉일 등)가 필요하면 get_movie_info를 쓴다. 답에 근거 글의 제목을 밝힌다.",
+        "guide": "영화 줄거리·감독·출연진·개봉일·장르·평점 같은 영화 정보는 get_movie_info로 TMDB에서 확인한다. "
+                 "게시판 사람들의 의견·해석·후기·추천은 ask_board로 확인하고 근거 글의 제목을 밝힌다. "
+                 "게시판에 관련 글이 없거나(insufficient가 true 또는 index_not_ready) 게시물이 아예 없더라도, "
+                 "영화의 줄거리나 기본 정보를 물은 것이라면 get_movie_info로 TMDB 정보를 조회해 답한다. "
+                 "단, 게시판의 의견·해석은 지어내지 않고 게시판에 관련 글이 없다고 말하며, TMDB 영화 정보와 게시판 근거를 구분해 밝힌다.",
     },
     "duplicate_check": {
         "label": "중복 글 확인",
         "describe": "쓰려는 글이나 질문을 새로 올려도 되는지, 비슷한 글이 있는지 묻는 요청. 예: 이 질문 새 글로 올려도 될까?",
         "tools": ["detect_duplicate", "get_post", "suggest_tags", "create_post_draft"],
-        "guide": "detect_duplicate로 비슷한 글을 찾는다. 같은 차례에 suggest_tags와 create_post_draft도 불러 개선된 제목과 태그를 준비한다. "
+        "guide": "detect_duplicate로 비슷한 글을 찾는다. <보고 있는 게시글>에 post_id가 있으면 수정 중인 글 자신이 중복으로 잡히지 않게 "
+                 "detect_duplicate의 exclude_post_id에 그 post_id를 넣는다. 같은 차례에 suggest_tags와 create_post_draft도 불러 개선된 제목과 태그를 준비한다. "
                  "verdict가 duplicate면 새 글 대신 그 글에 댓글로 묻기를, related면 관련 글을 먼저 읽어 보고 내용이 다르면 새 글을, "
                  "new면 새 글을 권한다. 답에는 판단, 관련 글 제목, 제안(새 글/댓글), 개선된 제목, 추천 태그를 모두 넣는다.",
     },
@@ -267,8 +273,8 @@ def run(request, draft=None, post_id=None, mcp=None):
         nudged = False
 
         for step in range(1, MAX_STEPS + 1):
-            # 첫 차례에는 tool을 꼭 부르게 한다 (과제: RAG 또는 MCP tool 최소 1회)
-            reply = llm.chat(messages, tools=functions, tool_choice="required" if step == 1 else "auto", temperature=0.2)
+            # 아직 tool을 한 번도 부르지 않았으면 tool 호출을 요구한다 (과제: RAG 또는 MCP tool 최소 1회)
+            reply = llm.chat(messages, tools=functions, tool_choice="required" if not steps else "auto", temperature=0.2)
             llm_calls += 1
             models.append(reply.model)
             calls = reply.tool_calls
@@ -276,6 +282,7 @@ def run(request, draft=None, post_id=None, mcp=None):
             if not calls:
                 if not steps and not nudged:   # 모델이 required를 무시하고 바로 답한 경우 한 번 더 요청
                     nudged = True
+                    messages.append(reply.message)
                     messages.append({"role": "user", "content": "먼저 tool을 하나 이상 불러 게시판이나 영화 정보를 확인한 뒤 답하세요."})
                     continue
                 answer = reply.text.strip()
@@ -377,8 +384,10 @@ def _log_run(request, draft, post_id, result):
         **{k: v for k, v in result.items() if k not in ("artifacts", "final_answer")},
         "answer": result["answer"][:1500],
     }
-    with RUN_LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
+    with _log_lock:
+        with RUN_LOG.open("a", encoding="utf-8") as f:
+            f.write(line)
 
 
 if __name__ == "__main__":

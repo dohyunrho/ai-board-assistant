@@ -47,6 +47,7 @@ class MCPConnection:
         self._client = None
         self._stop = None
         self._runner = None
+        self._gen = 0
 
     # ---------- 연결 관리 (MCP 스레드 안에서 도는 부분) ----------
 
@@ -79,57 +80,72 @@ class MCPConnection:
         await ready
 
     def _run(self, coro, timeout):
-        return asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout)
+        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        try:
+            return future.result(timeout)
+        except TimeoutError:
+            future.cancel()
+            raise
 
     def connect(self):
+        """연결을 보장하고 (client, 세대 번호)를 돌려준다."""
         with self._lock:
             self._ensure_loop()
             if self._client is not None and self._runner is not None and not self._runner.done():
-                return
+                return self._client, self._gen
             try:
                 self._run(self._connect(), CONNECT_TIMEOUT)
             except Exception as err:  # noqa: BLE001
                 raise MCPUnavailable(f"MCP 서버에 연결하지 못했습니다: {type(err).__name__} {err}"[:300]) from err
+            self._gen += 1
+            return self._client, self._gen
 
-    def close(self):
-        """연결을 닫고 서버 프로세스가 끝날 때까지 (최대 5초) 기다린다."""
-        if self._loop is None or self._runner is None:
-            return
-        if self._stop is not None:
-            self._loop.call_soon_threadsafe(self._stop.set)
-        try:
-            asyncio.run_coroutine_threadsafe(asyncio.wait_for(asyncio.shield(self._runner), 5), self._loop).result(6)
-        except BaseException:  # noqa: BLE001  이미 끊겨 있던 연결은 오류로 끝나 있다
-            pass
-        self._client = None
+    def close(self, expected_gen=None):
+        """연결을 닫고 서버 프로세스가 끝날 때까지 (최대 5초) 기다린다.
+        expected_gen이 주어지면 다른 스레드가 이미 새로 연결한 경우에는 닫지 않는다."""
+        with self._lock:
+            if expected_gen is not None and self._gen != expected_gen:
+                return
+            if self._loop is None or self._runner is None:
+                return
+            stop, runner = self._stop, self._runner
+            self._client = None
+            self._stop = None
+            self._runner = None
+            if stop is not None:
+                self._loop.call_soon_threadsafe(stop.set)
+            try:
+                asyncio.run_coroutine_threadsafe(asyncio.wait_for(asyncio.shield(runner), 5), self._loop).result(6)
+            except BaseException:  # noqa: BLE001  이미 끊겨 있던 연결은 오류로 끝나 있다
+                pass
 
     # ---------- Flask 쪽에서 부르는 함수 ----------
 
     def list_tools(self):
         """[{name, description, input_schema}, ...]"""
-        async def go():
-            return (await self._client.list_tools()).tools
+        async def go(client):
+            return (await client.list_tools()).tools
         tools = self._call(go, CONNECT_TIMEOUT)
         return [{"name": t.name, "description": t.description or "", "input_schema": t.input_schema} for t in tools]
 
     def call_tool(self, name, arguments):
         """(is_error, 결과 텍스트)를 돌려준다. 결과 텍스트는 서버가 만든 JSON 문자열."""
-        async def go():
-            result = await self._client.call_tool(name, arguments)
+        async def go(client):
+            result = await client.call_tool(name, arguments)
             return result.is_error, "".join(getattr(c, "text", "") for c in result.content)
         return self._call(go, CALL_TIMEOUT + 5)
 
     def _call(self, make_coro, timeout):
         for attempt in (1, 2):   # 끊겨 있으면 한 번 다시 연결
-            self.connect()
+            client, gen = self.connect()
             try:
-                return self._run(make_coro(), timeout)
+                return self._run(make_coro(client), timeout)
             except TimeoutError as err:
                 raise MCPUnavailable(f"MCP 서버가 {timeout}초 안에 응답하지 않았습니다.") from err
             except Exception as err:  # noqa: BLE001  서버 프로세스가 죽어 연결이 끊긴 경우 등
                 if attempt == 2:
                     raise MCPUnavailable(f"MCP 호출 중 연결 오류: {type(err).__name__} {err}"[:300]) from err
-                self.close()   # 끊긴 연결을 정리하고 다음 바퀴에서 새로 연결
+                self.close(expected_gen=gen)   # 내가 쓰던 연결만 정리하고 다음 바퀴에서 새로 연결
 
 
 _shared = None

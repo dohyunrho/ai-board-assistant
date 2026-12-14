@@ -1,4 +1,4 @@
-"""게시판 tool 6개. 게시판 코드(db.py), RAG(rag/), LLM(llm.py)을 그대로 불러 쓰는 얇은 껍데기다.
+"""게시판 tool 7개. 게시판 코드(db.py), RAG(rag/), LLM(llm.py)을 그대로 불러 쓰는 얇은 껍데기다.
 
 | tool | LLM 사용 | 하는 일 |
 | --- | --- | --- |
@@ -253,7 +253,8 @@ def ask_board(
 ) -> dict:
     """게시판 글을 근거로 질문에 답한다(Day 3 RAG: 임베딩 검색 → 관련도 0.6 이상 글 최대 4개 → LLM 답변).
     answer 안의 [n]은 sources의 number다. 관련 글이 없거나 글에 답이 없으면 insufficient가 true이고
-    answer는 "게시판에 관련 글이 없습니다."이다. 이때는 지어내지 말고 근거가 없다고 전한다."""
+    answer는 "게시판에 관련 글이 없습니다."이다. 이때 게시판 의견은 지어내지 말고 근거가 없다고 전하되,
+    영화 줄거리·감독·개봉일 같은 기본 정보라면 get_movie_info로 확인할 수 있다."""
     question = clean_text(question, "question", 300)
     result = rag_answer.answer(" ".join(question.split()), movie_id=movie_id)
     return {

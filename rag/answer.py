@@ -13,6 +13,7 @@
 import json
 import re
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -43,10 +44,7 @@ SYSTEM_PROMPT = f"""너는 영화 게시판의 AI 도우미다. 사용자의 질
 
 # [1], [1][2], [1, 2], 【1】 모두 읽는다 (Groq 모델은 【1】 모양을 쓴다)
 _CITATION = re.compile(r"[\[【]\s*(\d+(?:\s*[,，]\s*\d+)*)\s*[\]】]")
-
-
-class AnswerError(Exception):
-    pass
+_log_lock = threading.Lock()
 
 
 # ---------- ①~③ 검색과 거르기 ----------
@@ -85,7 +83,8 @@ def _context_block(number, post):
     body = "\n".join(parts)
     if len(body) > POST_CONTEXT_CHARS:
         body = body[:POST_CONTEXT_CHARS] + " …(생략)"
-    return f"[{number}] 작성일: {post['created_at'][:10]}\n{header}\n{body}"
+    created = (post.get("created_at") or "")[:10]
+    return f"[{number}] 작성일: {created}\n{header}\n{body}"
 
 
 def build_messages(question, posts):
@@ -122,8 +121,10 @@ def parse_citations(text, count):
 def _log(entry):
     ANSWER_LOG.parent.mkdir(exist_ok=True)
     entry = {"time": datetime.now().isoformat(timespec="seconds"), **entry}
-    with ANSWER_LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
+    with _log_lock:
+        with ANSWER_LOG.open("a", encoding="utf-8") as f:
+            f.write(line)
 
 
 def _source(number, post, cited):

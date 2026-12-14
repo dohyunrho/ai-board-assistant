@@ -66,7 +66,7 @@ def post_summary(doc):
         "author": doc["author"],
         "tags": doc.get("tags", []),
         "movie": doc.get("movie"),
-        "comment_count": len(doc.get("comments", [])),
+        "comment_count": doc["comment_count"] if "comment_count" in doc else len(doc.get("comments", [])),
         "created_at": _iso(doc.get("created_at")),
         "updated_at": _iso(doc.get("updated_at")),
     }

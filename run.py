@@ -49,14 +49,14 @@ def check_env():
     if not env.exists():
         shutil.copy(ROOT / ".env.example", env)
         stop(".env가 없어서 .env.example을 복사해 만들었습니다. "
-             ".env를 열어 TMDB_API_KEY와 LLM 키(DEEPINFRA/GROQ/GEMINI 중 하나 이상)를 채우세요.")
+             ".env를 열어 TMDB_API_KEY와 DEEPINFRA_API_KEY를 채우세요.")
 
     from dotenv import load_dotenv
     load_dotenv(env)
 
     # 키 값은 출력하지 않고, 있는지만 알려 준다.
-    llm_keys = [name for name in ("DEEPINFRA_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY") if os.getenv(name)]
-    say("OK" if llm_keys else "!", f"LLM 키: {', '.join(k.split('_')[0] for k in llm_keys) or '없음 (AI 기능을 쓸 수 없습니다)'}")
+    has_llm = bool(os.getenv("DEEPINFRA_API_KEY", "").strip())
+    say("OK" if has_llm else "!!", "LLM 키: DEEPINFRA" if has_llm else "DEEPINFRA_API_KEY가 없습니다 (AI 기능을 쓸 수 없습니다)")
     if not os.getenv("TMDB_API_KEY"):
         say("!!", "TMDB_API_KEY가 없습니다. 영화 검색·탐색이 동작하지 않습니다.")
     if not os.getenv("ADMIN_PASSWORD"):
@@ -133,7 +133,7 @@ def pick_port(wanted):
 
 def main():
     parser = argparse.ArgumentParser(description="점검 후 게시판 서버 실행")
-    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", 5000)))
+    parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않는다")
     parser.add_argument("--skip-index", action="store_true", help="RAG 색인 점검을 건너뛴다")
     args = parser.parse_args()
@@ -150,7 +150,8 @@ def main():
         post_count = check_posts()
         if not args.skip_index:
             check_index(post_count)
-        port = pick_port(args.port)
+        wanted_port = args.port if args.port is not None else int(os.getenv("PORT") or 5000)
+        port = pick_port(wanted_port)
         os.environ["BOARD_PORT"] = str(port)  # 자식 프로세스(다시 켜질 때)에 넘긴다
         url = f"http://localhost:{port}"
         print(f"\n서버를 켭니다: {url}   (끄려면 이 창에서 Ctrl+C)\n", flush=True)

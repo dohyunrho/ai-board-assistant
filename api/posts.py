@@ -12,12 +12,13 @@ DELETE /api/posts/<id>/comments/<comment_id>   댓글 삭제 (password)
 로그인이 없으므로 글과 댓글마다 비밀번호를 받아 해시로 저장하고, 수정·삭제할 때 맞는지 확인한다.
 .env의 ADMIN_PASSWORD는 모든 글과 댓글을 수정·삭제할 수 있다(비밀번호 없이 넣은 seed 글 관리용).
 
-글이나 댓글이 바뀌면 그 게시글의 RAG 색인도 바로 갱신한다(rag.index.index_post_safely).
+글이나 댓글이 바뀌면 그 게시글의 RAG 색인을 백그라운드 큐로 갱신한다(rag.index.index_post_async).
 글을 지우면 그 글의 chunk도 색인에서 지운다. 색인이 실패해도 저장·삭제는 성공으로 응답하고,
 실패는 logs/rag_index.jsonl에 남는다.
 """
 import hmac
 import os
+import re
 from datetime import datetime
 
 from bson import ObjectId
@@ -27,7 +28,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from api.errors import ApiError
 from db import parse_object_id, post_detail, post_summary, posts_collection
-from rag.index import index_post_safely
+from rag.index import index_post_async
 
 bp = Blueprint("posts", __name__, url_prefix="/api/posts")
 
@@ -160,6 +161,15 @@ def _find_comment_or_404(doc, comment_id):
 @bp.get("")
 def list_posts():
     query = {}
+    q = request.args.get("q", "").strip()
+    if q:
+        if len(q) > 100:
+            raise ApiError(400, "validation_error", "검색어는 100자 이하로 입력하세요.")
+        conditions = []
+        for word in q.split()[:5]:
+            pattern = {"$regex": re.escape(word), "$options": "i"}
+            conditions.append({"$or": [{"title": pattern}, {"body": pattern}, {"comments.body": pattern}]})
+        query["$and"] = conditions
     tag = request.args.get("tag", "").strip()
     if tag:
         query["tags"] = tag
@@ -169,8 +179,30 @@ def list_posts():
             raise ApiError(400, "validation_error", "movie_id는 숫자여야 합니다.")
         query["movie.tmdb_id"] = int(movie_id)
 
-    docs = posts_collection().find(query).sort("created_at", DESCENDING)
+    # 목록에서는 본문·댓글 내용·비밀번호 해시를 MongoDB에서 내려받지 않고 댓글 수만 계산한다.
+    pipeline = [
+        {"$match": query},
+        {"$sort": {"created_at": DESCENDING}},
+        {"$project": {
+            "title": 1, "author": 1, "tags": 1, "movie": 1,
+            "created_at": 1, "updated_at": 1,
+            "comment_count": {"$size": {"$ifNull": ["$comments", []]}},
+        }},
+    ]
+    docs = posts_collection().aggregate(pipeline)
     return jsonify({"posts": [post_summary(d) for d in docs]})
+
+
+@bp.get("/tags")
+def list_tags():
+    """게시판 전체에서 많이 쓰인 태그 목록(목록 화면 태그 필터 바용)."""
+    rows = posts_collection().aggregate([
+        {"$unwind": "$tags"},
+        {"$group": {"_id": "$tags", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1, "_id": 1}},
+        {"$limit": 12},
+    ])
+    return jsonify({"tags": [{"tag": r["_id"], "count": r["count"]} for r in rows]})
 
 
 @bp.get("/<post_id>")
@@ -196,7 +228,7 @@ def create_post():
 
     result = posts_collection().insert_one(doc)
     doc["_id"] = result.inserted_id
-    index_post_safely(result.inserted_id)
+    index_post_async(result.inserted_id)
     return jsonify(post_detail(doc)), 201
 
 
@@ -213,7 +245,7 @@ def add_comment(post_id):
     }
     posts_collection().update_one({"_id": doc["_id"]}, {"$push": {"comments": comment}})
     doc["comments"] = doc.get("comments", []) + [comment]
-    index_post_safely(doc["_id"])
+    index_post_async(doc["_id"])
     return jsonify(post_detail(doc)), 201
 
 
@@ -246,7 +278,7 @@ def update_post(post_id):
     if unset:
         update["$unset"] = unset
     posts_collection().update_one({"_id": doc["_id"]}, update)
-    index_post_safely(doc["_id"])
+    index_post_async(doc["_id"])
     return jsonify(post_detail(posts_collection().find_one({"_id": doc["_id"]})))
 
 
@@ -255,7 +287,7 @@ def delete_post(post_id):
     doc = _find_post_or_404(post_id)
     _check_password(_json_body(), doc, "글")
     posts_collection().delete_one({"_id": doc["_id"]})
-    index_post_safely(doc["_id"])  # 글이 없으면 chunk를 지우기만 한다
+    index_post_async(doc["_id"])  # 글이 없으면 chunk를 지우기만 한다
     return jsonify({"deleted": str(doc["_id"])})
 
 
@@ -273,7 +305,7 @@ def update_comment(post_id, comment_id):
         {"$set": {"comments.$[c].body": body, "comments.$[c].updated_at": datetime.now()}},
         array_filters=[{"c._id": comment["_id"]}],
     )
-    index_post_safely(doc["_id"])
+    index_post_async(doc["_id"])
     return jsonify(post_detail(posts_collection().find_one({"_id": doc["_id"]})))
 
 
@@ -283,5 +315,5 @@ def delete_comment(post_id, comment_id):
     comment = _find_comment_or_404(doc, comment_id)
     _check_password(_json_body(), comment, "댓글")
     posts_collection().update_one({"_id": doc["_id"]}, {"$pull": {"comments": {"_id": comment["_id"]}}})
-    index_post_safely(doc["_id"])
+    index_post_async(doc["_id"])
     return jsonify(post_detail(posts_collection().find_one({"_id": doc["_id"]})))

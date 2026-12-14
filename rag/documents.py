@@ -69,7 +69,16 @@ def split_body(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
             # 겹치는 부분은 단어 중간에서 시작하지 않게 첫 공백 뒤부터 쓴다.
             if " " in tail:
                 tail = tail[tail.index(" ") + 1:]
-            current = f"{tail} {part}".strip() if tail else part
+            # tail + part가 size를 넘지 않게 tail을 줄이거나 생략한다.
+            max_tail = size - len(part) - 1
+            if tail and max_tail > 0:
+                if len(tail) > max_tail:
+                    tail = tail[-max_tail:]
+                    if " " in tail:
+                        tail = tail[tail.index(" ") + 1:]
+                current = f"{tail} {part}".strip() if tail else part
+            else:
+                current = part
     if current.strip():
         chunks.append(current.strip())
     return chunks
@@ -82,10 +91,12 @@ def _comment_lines(post):
 def split_comments(post, size=CHUNK_SIZE):
     chunks, current = [], []
     for line in _comment_lines(post):
-        if current and len("\n".join(current + [line])) > size:
-            chunks.append("\n".join(current))
-            current = []
-        current.append(line[:size])
+        parts = split_body(line, size=size, overlap=0) if len(line) > size else [line]
+        for part in parts:
+            if current and len("\n".join(current + [part])) > size:
+                chunks.append("\n".join(current))
+                current = []
+            current.append(part)
     if current:
         chunks.append("\n".join(current))
     return chunks
@@ -125,7 +136,7 @@ def post_to_chunks(post):
                 "movie_title": movie.get("title", ""),
                 "tags": ",".join(post.get("tags", [])),
                 "author": post["author"],
-                "created_at": post["created_at"],
+                "created_at": post.get("created_at") or "",
                 "section": section,
                 "chunk_index": i,
                 "chunk_count": len(sections),

@@ -1,4 +1,4 @@
-"""게시판 tool 6개: tool마다 정상 호출, 입력 오류, 외부(LLM·검색) 실패를 확인한다."""
+"""게시판 tool 7개: tool마다 정상 호출, 입력 오류, 외부(LLM·검색) 실패를 확인한다."""
 import pytest
 
 import llm

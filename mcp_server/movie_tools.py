@@ -24,7 +24,8 @@ def get_movie_info(
     title: Annotated[str, Field(description="영화 제목 (한국어나 원제)", max_length=100)],
     year: Annotated[int | None, Field(description="개봉 연도. 같은 제목이 여러 편일 때 고르는 데 쓴다", ge=1900, le=2100)] = None,
 ) -> dict:
-    """TMDB에서 영화를 제목으로 찾아 줄거리, 장르, 개봉일, 평점, 감독, 출연진을 준다.
+    """TMDB에서 영화를 제목으로 찾아 줄거리(overview), 장르, 개봉일, 상영 시간, 평점, 감독, 출연진을 준다.
+    게시판에 글이 없는 영화의 줄거리나 기본 정보를 물을 때도 이 tool을 쓴다.
     board_post_count는 우리 게시판에 이 영화로 쓴 글 수다. 다른 후보는 other_matches에 준다."""
     title = clean_text(title, "title", 100)
     matches = tmdb.search_movies(title, limit=5)

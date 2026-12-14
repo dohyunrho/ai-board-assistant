@@ -17,6 +17,7 @@ import functools
 import json
 import logging
 import re
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +31,7 @@ from rag.index import RagIndexError
 ROOT = Path(__file__).resolve().parent.parent
 TOOL_LOG = ROOT / "logs" / "mcp_tools.jsonl"
 logger = logging.getLogger("mcp_server")
+_log_lock = threading.Lock()
 
 
 class ToolFail(Exception):
@@ -157,8 +159,10 @@ def _summary(data):
 
 def write_log(entry):
     TOOL_LOG.parent.mkdir(exist_ok=True)
-    with TOOL_LOG.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"time": datetime.now().isoformat(timespec="seconds"), **entry}, ensure_ascii=False) + "\n")
+    line = json.dumps({"time": datetime.now().isoformat(timespec="seconds"), **entry}, ensure_ascii=False) + "\n"
+    with _log_lock:
+        with TOOL_LOG.open("a", encoding="utf-8") as f:
+            f.write(line)
 
 
 async def log_tool_calls(ctx, call_next):

@@ -139,9 +139,47 @@ def test_first_step_requires_a_tool(monkeypatch, run_log):
     ))
     out = runner.run("인셉션 결말?", mcp=FakeMCP())
     assert script.requests[1]["tool_choice"] == "required"
+    assert script.requests[2]["tool_choice"] == "required"
+    assert script.requests[2]["messages"][-2]["role"] == "assistant"
+    assert script.requests[2]["messages"][-1]["role"] == "user"
     assert "tool을 하나 이상" in script.requests[2]["messages"][-1]["content"]
     assert [s["tool"] for s in out["steps"]] == ["ask_board"]
     assert out["answer"] == "게시판 근거로 답합니다"
+
+
+def test_duplicate_check_edit_mode_includes_post_id_guidance(monkeypatch, run_log):
+    edit_id = "b" * 24
+    mcp = FakeMCP({"detect_duplicate": (False, {"verdict": "new", "message": "없음", "candidates": []})})
+    script = use_llm(monkeypatch, ScriptedLLM(
+        "duplicate_check",
+        calls(("detect_duplicate", {"title": "수정 중", "exclude_post_id": edit_id})),
+        say("비슷한 글이 없습니다."),
+    ))
+    out = runner.run("점검해줘", draft={"title": "수정 중", "body": "본문"}, post_id=edit_id, mcp=mcp)
+    assert out["status"] == "ok"
+    assert "exclude_post_id" in script.requests[1]["messages"][0]["content"]
+    assert f"post_id: {edit_id}" in script.requests[1]["messages"][1]["content"]
+    assert mcp.calls[0] == ("detect_duplicate", {"title": "수정 중", "exclude_post_id": edit_id})
+
+
+def test_board_qa_can_answer_movie_plot_via_tmdb_without_posts(monkeypatch, run_log):
+    mcp = FakeMCP({
+        "get_movie_info": (False, {
+            "tmdb_id": 157336, "title": "인터스텔라", "release_date": "2014-11-06",
+            "overview": "우주 탐험을 떠나는 이야기", "board_post_count": 0,
+        }),
+    })
+    script = use_llm(monkeypatch, ScriptedLLM(
+        "board_qa",
+        calls(("get_movie_info", {"title": "인터스텔라"})),
+        say("게시판에는 아직 관련 글이 없지만, TMDB 기준 줄거리는 우주 탐험을 떠나는 이야기입니다."),
+    ))
+    out = runner.run("인터스텔라 줄거리 알려줘", mcp=mcp)
+    assert out["status"] == "ok"
+    assert "줄거리" in script.requests[1]["messages"][0]["content"]
+    assert "get_movie_info" in script.requests[1]["messages"][0]["content"]
+    assert out["artifacts"]["get_movie_info"]["tmdb_id"] == 157336
+    assert out["artifacts"]["get_movie_info"]["board_post_count"] == 0
 
 
 # ---------- 같은 호출 반복 방지 ----------
