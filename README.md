@@ -16,7 +16,7 @@
 `start.bat`이 하는 일:
 1. 가상환경 `.venv`가 없으면 만들고 패키지를 설치합니다(처음 한 번, 1~2분). `requirements.txt`가 바뀌면 다시 맞춥니다.
 2. `run.py`가 실행 전 점검을 합니다.
-   - `.env`가 없으면 `.env.example`을 복사해 만들고 멈춥니다. `.env`에 `TMDB_API_KEY`와 LLM 키(DEEPINFRA/GROQ/GEMINI 중 하나 이상)를 채운 뒤 다시 실행하세요.
+   - `.env`가 없으면 `.env.example`을 복사해 만들고 멈춥니다. `.env`에 `TMDB_API_KEY`와 `DEEPINFRA_API_KEY`를 채운 뒤 다시 실행하세요.
    - MongoDB에 연결되지 않으면 켜는 방법을 알려 주고 멈춥니다.
    - 게시글이 하나도 없으면 seed 데이터를 넣습니다.
    - RAG 색인이 비었거나 게시글 수와 맞지 않거나 임베딩 모델이 바뀌었으면 다시 만듭니다.
@@ -25,7 +25,7 @@
 
 ```text
 실행 전 점검
-  [OK] LLM 키: DEEPINFRA, GROQ, GEMINI
+  [OK] LLM 키: DEEPINFRA
   [OK] MongoDB 연결 (DB: ai_board)
   [OK] 게시글 34개
   [OK] RAG 색인 (글 34개, chunk 57개, Qwen/Qwen3-Embedding-8B)
@@ -50,10 +50,12 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 ```powershell
 .venv\Scripts\python -m rag.index --rebuild       # 전체 색인
 .venv\Scripts\python -m rag.index "인셉션 결말"     # 검색해 보기
-.venv\Scripts\python llm.py                         # LLM 연결 확인 (제공자별 답변 비교)
+.venv\Scripts\python llm.py                         # LLM 연결 확인 (채팅 답변과 임베딩 차원)
 ```
 
-글과 댓글을 쓰거나 고치거나 지우면 그 글의 색인은 자동으로 갱신됩니다.
+글과 댓글을 쓰거나 고치거나 지우면 그 글의 색인은 백그라운드 큐에서 자동으로 갱신됩니다(저장 응답은 색인을 기다리지 않습니다).
+
+게시판 목록(`/`)에서는 제목·본문·댓글 검색(`/?q=`, 띄어 쓴 단어가 모두 들어 있는 글)과 많이 쓰인 태그 12개로 거르기를 할 수 있습니다(`GET /api/posts?q=&tag=`, `GET /api/posts/tags`).
 
 글과 댓글은 쓸 때 정한 비밀번호로 수정·삭제합니다(로그인이 없어서). seed 글은 비밀번호가 없으므로 `.env`의 `ADMIN_PASSWORD`로만 고칠 수 있습니다.
 
@@ -85,7 +87,7 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 | `suggest_tags` | title*, body, max_tags(1~5) | 태그 추천. 게시판에 있는 태그 우선, 기존/새 태그 구분 (LLM) |
 | `detect_duplicate` | title*, body, exclude_post_id | 비슷한 글 찾기. 임베딩 점수 0.80 이상 duplicate, 0.60 이상 related, 그 아래 new |
 | `create_post_draft` | request*, movie_title | 제목·본문·태그 초안 (LLM). 저장하지 않음(`saved: false`) |
-| `get_movie_info` | title*, year | TMDB 영화 정보(줄거리, 장르, 감독, 출연진, 평점)와 우리 게시판 글 수 |
+| `get_movie_info` | title*, year | TMDB 영화 정보(줄거리, 장르, 개봉일, 상영 시간, 감독, 출연진, 평점)와 우리 게시판 글 수. 한국어 줄거리가 비어 있으면 영어 줄거리 |
 | `get_now_playing` | limit(1~20) | TMDB 현재 상영작과 작품별 게시판 글 수 |
 
 (9개. `ask_board`는 Day 5에 Agent가 RAG를 쓸 수 있도록 추가했습니다.)
@@ -102,7 +104,7 @@ RAG 색인 만들기 (seed를 넣은 뒤 한 번, 임베딩 모델을 바꿨을 
 .venv\Scripts\python -m pytest                                  # 전체 테스트 (requirements-dev.txt 필요)
 ```
 
-테스트(`tests/`, 59개)는 LLM·TMDB·검색을 가짜로 바꾸고 테스트 전용 DB(`ai_board_mcptest`)를 썼다가 지웁니다. 키와 네트워크가 없어도 돌아갑니다(MongoDB는 필요).
+테스트(`tests/`, 78개)는 LLM·TMDB·검색을 가짜로 바꾸고 테스트 전용 DB(`ai_board_mcptest`)를 썼다가 지웁니다. 키와 네트워크가 없어도 돌아갑니다(MongoDB는 필요).
 
 다른 MCP 앱(예: Claude Desktop)에 붙일 때는 명령을 `<프로젝트>\.venv\Scripts\python.exe`, 인자를 `<프로젝트>\mcp_server\__main__.py`(전체 경로)로 등록하면 됩니다. 어느 폴더에서 띄워도 서버가 스스로 프로젝트 폴더로 이동하고 `.env`를 읽습니다.
 
@@ -134,7 +136,7 @@ Flask는 MCP 서버(`mcp_server/__main__.py`)를 stdio 하위 프로세스로 **
 | 주간 리포트 | `search_posts`, `get_now_playing`, `get_movie_info` |
 | 기타 | 9개 모두 |
 
-- **최소 1회 tool 호출**: 첫 차례는 `tool_choice="required"`. 그래도 바로 답하면 한 번 더 요청합니다.
+- **최소 1회 tool 호출**: tool을 한 번도 부르지 않은 동안은 `tool_choice="required"`. 그래도 바로 답하면 그 답을 대화에 넣고 "먼저 tool을 부르라"고 한 번 더 요청합니다.
 - **최대 반복**: tool을 부를 수 있는 차례 4번, 한 차례에 tool 6개까지. 한도에 닿으면 지금까지의 결과로 답하고 `max_steps`를 실패 목록에 남깁니다.
 - **같은 tool 반복 방지**: tool 이름 + 입력값(키 순서 무시)이 같은 호출은 실행하지 않고 "이미 호출했다"고 LLM에 알립니다. 입력이 다르면 같은 tool도 부릅니다(상영작마다 `search_posts`).
 - **실패 처리**: tool 오류는 LLM에 그대로 보여 주고, 입력 오류면 고쳐 한 번 다시, 외부 서비스 오류(TMDB 등)면 다시 부르지 않고 다른 tool로 할 수 있는 만큼 답합니다. 최종 답변 끝에 `[확인하지 못한 것]`과 `[사용한 tool]`을 코드가 붙입니다.
@@ -150,15 +152,15 @@ Flask는 MCP 서버(`mcp_server/__main__.py`)를 stdio 하위 프로세스로 **
 
 - `request` 1~500자(필수), `draft`는 작성 중인 글(제목 100자, 본문 5,000자, 둘 중 하나는 있어야), `post_id`는 보고 있는 글.
 - 응답: `type`, `type_label`, `answer`(LLM 답), `final_answer`(실패·사용한 tool을 붙인 답), `used_tools`, `failures`, `steps`(차례별 tool 호출 기록), `artifacts`(tool별 마지막 성공 결과), `stopped_reason`, `llm_calls`, `latency_ms`, `run_id`.
-- 오류: 입력이 틀리면 400 `validation_error`, MCP 서버를 띄우지 못하면 503 `mcp_unavailable`. LLM이 전부 실패하면 200에 `status: "failed"`와 이유.
+- 오류: 입력이 틀리면 400 `validation_error`, MCP 서버를 띄우지 못하면 503 `mcp_unavailable`. LLM 호출이 실패하면 200에 `status: "failed"`와 이유.
 
 ### 화면
 
 | 화면 | 기능 |
 | --- | --- |
-| 글쓰기 `/write` **✨ AI로 점검** (통합 시나리오) | 작성 중인 글로 Agent 실행 → 중복 판정(duplicate/related/new)과 관련 글 링크, 새 글/댓글 제안, 개선된 제목·추천 태그와 [적용] 버튼, 사용한 tool, 실행 과정 |
-| 게시글 `/posts/<id>` **✨ AI 요약** | 보고 있는 글 ID를 넘겨 댓글 흐름 요약 |
-| AI 도우미 `/assistant` | "게시글 근거 답변(RAG)"과 "Agent" 중 선택. Agent는 예시 질문 버튼 제공 (`/assistant?mode=agent`) |
+| 글쓰기 `/write` **올리기 전 점검** (통합 시나리오) | 작성 중인 글로 Agent 실행 → 중복 판정(duplicate/related/new)과 관련 글 링크, 새 글/댓글 제안, 개선된 제목·추천 태그와 [적용] 버튼, 사용한 tool, 실행 과정. 글 수정 중이면 그 글의 ID도 넘겨 자기 글이 중복으로 잡히지 않게 함(`exclude_post_id`) |
+| 게시글 `/posts/<id>` **토론 요약 [요약 보기]** | 보고 있는 글 ID를 넘겨 댓글 흐름 요약 |
+| AI 도우미 `/assistant` | "게시글에서 찾기"(RAG)와 "에이전트에게 묻기"(Agent) 중 선택. Agent는 예시 질문 버튼 제공 (`/assistant?mode=agent`) |
 
 화면의 판정 배지, 관련 글, 제목, 태그는 LLM 답이 아니라 tool 결과(`artifacts`)로 그립니다. [적용]은 입력칸만 바꾸고 저장은 사용자가 직접 합니다.
 
@@ -210,7 +212,7 @@ Day마다 구현한 것을 직접 실행하며 확인하는 Jupyter 노트북입
 | 노트북 | 내용 |
 | --- | --- |
 | [day1_board.ipynb](notebooks/day1_board.ipynb) | MongoDB 문서 구조와 인덱스, API 검증과 오류 형식, TMDB 캐시, seed 변환 |
-| [day2_llm_rag.ipynb](notebooks/day2_llm_rag.ipynb) | LLM 자동 전환, tool 호출, 임베딩과 코사인 유사도, chunk 나누기, Chroma 검색 |
+| [day2_llm_rag.ipynb](notebooks/day2_llm_rag.ipynb) | LLM 호출과 실패 처리(`LLMError`), tool 호출, 임베딩과 코사인 유사도, chunk 나누기, Chroma 검색, 색인 갱신(백그라운드 큐) |
 | [day3_rag_answer.ipynb](notebooks/day3_rag_answer.ipynb) | 글 단위 묶기, 기준선 측정, 근거 기반 프롬프트, 출처 검증, 근거 부족 두 갈래, 프롬프트 인젝션 실험, API 오류 응답 |
 | [day4_mcp.ipynb](notebooks/day4_mcp.ipynb) | 함수 → tool 스키마, JSON-RPC를 stdio로 직접 보내기, tool 호출, 입력 검증 두 겹, 외부 실패를 오류 결과로, LLM tool, 호출 로그 |
 | [day5_agent.ipynb](notebooks/day5_agent.ipynb) | MCP 연결과 function 선언, 요청 분류, 가짜 LLM으로 루프 들여다보기, 중복 호출 막기와 최대 반복, 통합 시나리오, 상영작 반응, TMDB 실패 시연, 실행 로그 |
@@ -229,15 +231,13 @@ VS Code에서 열 때는 오른쪽 위 커널 선택에서 `.venv`의 Python을 
 | `MONGO_URI` | MongoDB 주소 (기본 `mongodb://localhost:27017`) |
 | `MONGO_DB` | 데이터베이스 이름 (기본 `ai_board`) |
 | `TMDB_API_KEY` | TMDB v3 API 키 또는 읽기 액세스 토큰 |
-| `DEEPINFRA_API_KEY` | DeepInfra API 키 (유료, 채팅·Agent 기본 LLM이자 임베딩) |
-| `DEEPINFRA_MODEL` | 맨 앞에 쓸 DeepInfra 모델 (비우면 `deepseek-ai/DeepSeek-V4.1-Flash-1017`) |
-| `GROQ_API_KEY` | Groq API 키 (무료, 첫 번째 예비 LLM) |
-| `GROQ_MODEL` | 맨 앞에 쓸 Groq 모델 (비우면 `openai/gpt-oss-120b`) |
-| `GEMINI_API_KEY` | Google AI Studio에서 발급한 Gemini API 키 (무료, 마지막 예비 LLM, seed 생성) |
-| `GEMINI_MODEL` | 맨 앞에 쓸 Gemini 모델 (비우면 `gemini-3.5-flash`) |
-| `EMBEDDING_PROVIDER` | RAG 임베딩 제공자 `deepinfra`/`gemini` (비우면 DeepInfra 키가 있을 때 deepinfra) |
-| `EMBEDDING_MODEL` | RAG 임베딩 모델 (비우면 `Qwen/Qwen3-Embedding-8B` 또는 `gemini-embedding-001`). 바꾸면 `--rebuild` 필요 |
-| `CHROMA_PATH` | Chroma 저장 폴더 (비우면 `chroma_data/`) |
+| `DEEPINFRA_API_KEY` | DeepInfra API 키 (채팅·Agent 및 RAG 임베딩) |
+| `DEEPINFRA_MODEL` | 채팅 모델 (비우면 `deepseek-ai/DeepSeek-V4.1-Flash-1017`) |
+| `EMBEDDING_MODEL` | RAG 임베딩 모델 (비우면 `Qwen/Qwen3-Embedding-8B`). 바꾸면 `--rebuild` 필요 |
+| `GEMINI_API_KEY` | (선택) `seed/generate_seed.py`로 seed 데이터를 새로 생성할 때만 사용 |
+| `GEMINI_MODEL` | (선택) seed 생성용 Gemini 모델 (비우면 `gemini-3.5-flash`) |
+| `CHROMA_PATH` | Chroma 로컬 저장 폴더 (비우면 `chroma_data/`) |
+| `CHROMA_URL` | 선택: 별도 Chroma 서버 주소(예: `http://localhost:8000`). 비우면 로컬 `CHROMA_PATH`를 쓰며 프로세스 간 변경은 `.index_version`으로 자동 동기화 |
 | `LLM_CACHE` | `1`이면 같은 LLM 요청에 저장된 응답을 다시 씀 (개발용) |
 | `PORT` | `run.py`가 처음 시도할 포트 (비우면 5000) |
 | `ADMIN_PASSWORD` | 관리자 비밀번호. 모든 글과 댓글을 수정·삭제할 수 있음 (비밀번호 없이 넣은 seed 글 관리용). 비우면 관리자 기능 꺼짐 |

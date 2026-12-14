@@ -11,10 +11,10 @@
 | DB | MongoDB (로컬 설치, `mongodb://localhost:27017`) | 댓글을 게시글 문서 안에 넣는 구조가 과제 예시 JSON과 같음 |
 | Python | 3.12 (`py -3.12`로 가상환경 생성) | 기본 `python`은 MSYS2 버전이라 chromadb 같은 패키지 설치가 어려움 |
 | 벡터 저장소 | Chroma | chunk, 임베딩, 메타데이터 저장 |
-| LLM (채팅) | **DeepInfra `DeepSeek-V4.1-Flash-1017` 기본, Groq·Gemini 예비** | DeepInfra는 유료지만 매우 싸다(100만 토큰당 정가 입력 $0.20, 출력 $0.60, 2026-12-11 기준 51% 할인 중). 실패하면 DeepInfra `DeepSeek-V4-Flash` → 무료인 Groq → Gemini 순서로 넘어간다. 모델은 `.env`의 `DEEPINFRA_MODEL`, `GROQ_MODEL`, `GEMINI_MODEL`로 바꿀 수 있다 |
-| 임베딩 | DeepInfra `Qwen/Qwen3-Embedding-8B` (4096차원, 100만 토큰당 $0.01) | DeepInfra 키가 없으면 Gemini `gemini-embedding-001`. 관련·무관 질문의 점수 차가 Gemini보다 커서 바꿨다(9절). Chroma 기본 모델(영어 중심)은 쓰지 않고 벡터를 직접 넣는다 |
+| LLM (채팅) | **DeepInfra `DeepSeek-V4.1-Flash-1017` 하나만** | DeepInfra는 유료지만 매우 싸다(100만 토큰당 정가 입력 $0.20, 출력 $0.60, 2026-12-11 기준 51% 할인 중). 모델은 `.env`의 `DEEPINFRA_MODEL`로 바꿀 수 있다. 처음에는 실패하면 DeepInfra `DeepSeek-V4-Flash` → Groq → Gemini로 넘어가게 했지만, Day 5 이후 예비 제공자를 없앴다(14절). 호출이 실패하면 다른 모델로 넘어가지 않고 `LLMError`를 던진다 |
+| 임베딩 | DeepInfra `Qwen/Qwen3-Embedding-8B` (4096차원, 100만 토큰당 $0.01) | `EMBEDDING_MODEL`로 바꿀 수 있다(바꾸면 `--rebuild`). 관련·무관 질문의 점수 차가 Gemini `gemini-embedding-001`보다 커서 골랐다(9절). 예전에는 DeepInfra 키가 없으면 Gemini 임베딩을 썼지만 지금은 DeepInfra만 쓴다(14절). Chroma 기본 모델(영어 중심)은 쓰지 않고 벡터를 직접 넣는다 |
 | MCP | 공식 Python SDK(`mcp` 2.3.0, `MCPServer`) stdio 서버 | 별도 프로세스로 실행. v2에서 FastMCP가 `MCPServer`로 이름이 바뀌었다 |
-| Agent | LLM function calling (DeepInfra 기본, Groq·Gemini 예비) | Agent가 MCP 클라이언트로 서버에 붙어 `list_tools` 결과를 function 선언으로 넘김 |
+| Agent | LLM function calling (DeepInfra) | Agent가 MCP 클라이언트로 서버에 붙어 `list_tools` 결과를 function 선언으로 넘김 |
 | Seed 데이터 | LLM으로 생성(30개 이상) | 생성 조건은 5절 참고 |
 
 ### 영화(TMDB) 기능 범위
@@ -49,18 +49,19 @@
 | AI 도우미 화면 `/assistant` | 질문 입력창, 답변 영역, 참고 게시글 목록(게시글 ID와 제목, 누르면 상세로 이동). 과제의 필수 화면 4개 중 하나 | Day 3 |
 | `POST /api/rag/ask` | 질문 → 관련 게시글 검색 → 출처 있는 답변. 근거가 부족하면 그렇다고 답한다 | Day 3 |
 | `POST /api/agent/run` | 자연어 요청을 받아 Agent 실행. 응답에 요청 유형, 최종 답변, 사용한 tool 목록을 담는다 | Day 5 |
-| 글쓰기 화면 "AI로 점검" 버튼 | 작성 중인 제목·본문으로 `/api/agent/run`을 불러 통합 시나리오 실행 | Day 5 |
-| 상세 화면 "AI 요약" 버튼 | 보고 있는 글 ID와 함께 `/api/agent/run`을 불러 댓글 흐름 요약(Agent가 `summarize_thread` 사용) | Day 5 |
+| 글쓰기 화면 "올리기 전 점검" 버튼 (처음 이름 "AI로 점검") | 작성 중인 제목·본문으로 `/api/agent/run`을 불러 통합 시나리오 실행 | Day 5 |
+| 상세 화면 "토론 요약"의 [요약 보기] 버튼 (처음 이름 "AI 요약") | 보고 있는 글 ID와 함께 `/api/agent/run`을 불러 댓글 흐름 요약(Agent가 `summarize_thread` 사용) | Day 5 |
 
 ### 아직 정하지 않은 것
 
 - (Day 2에서 임베딩 모델과 색인 갱신 시점을 정했다. 9절 참고)
-- (Day 5에 정함) AI 도우미 화면은 "게시글 근거 답변(RAG) / Agent" 선택을 둔다. "AI 요약" 버튼은 `/api/agent/run`을 거친다(글 ID를 함께 넘겨 Agent가 `summarize_thread`를 고르게 하고, 사용한 tool과 실행 과정을 같은 모양으로 보여 주기 위해). 13절 참고
+- (Day 5에 정함) AI 도우미 화면은 "게시글 근거 답변(RAG) / Agent" 선택을 둔다(지금 이름은 "게시글에서 찾기 / 에이전트에게 묻기"). "AI 요약" 버튼은 `/api/agent/run`을 거친다(글 ID를 함께 넘겨 Agent가 `summarize_thread`를 고르게 하고, 사용한 tool과 실행 과정을 같은 모양으로 보여 주기 위해). 13절 참고
 
 ### LLM 한도와 대응 (2026-12-11 확인)
 
 > 처음에는 무료로만 쓰기로 했다가, 같은 날 DeepInfra(유료, 사용량만큼 결제)를 기본으로 바꿨다.
-> 무료 한도 걱정 없이 개발·시연하려는 것이고, Groq·Gemini는 무료 예비로 남겼다. 아래 내용은 예비 제공자에 그대로 적용된다.
+> 무료 한도 걱정 없이 개발·시연하려는 것이고, 그때는 Groq·Gemini를 무료 예비로 남겼다.
+> **(Day 5 이후) Groq·Gemini 예비와 자동 전환은 없앴다(14절).** 아래는 당시 결정의 기록이다. Gemini 키는 지금 seed를 새로 만들 때(`seed/generate_seed.py`)만 쓴다.
 
 - 채팅은 Groq를 기본으로 쓴다. 검색 기준 무료 한도는 모델당 분당 30회, 하루 1,000회 정도다(정확한 값은 Groq 콘솔에서 확인).
 - Groq의 오픈 모델은 한국어 품질이 Gemini보다 떨어질 수 있으므로 Day 2에 같은 질문으로 비교해 본다.
@@ -72,7 +73,7 @@
 
 무료 등급 안에서 버티기 위한 원칙:
 
-1. **제공자 자동 전환**: `llm.py`(Day 2)에 순서(DeepInfra → Groq → Gemini 모델들)를 두고, 429나 503이 나면 다음으로 넘어가게 만든다. 어떤 제공자·모델로 답했는지는 로그에 남긴다.
+1. **제공자 자동 전환**: `llm.py`(Day 2)에 순서(DeepInfra → Groq → Gemini 모델들)를 두고, 429나 503이 나면 다음으로 넘어가게 만든다. 어떤 제공자·모델로 답했는지는 로그에 남긴다. → Day 5 이후 없앰(14절).
 2. **개발 중 응답 캐시**: 같은 프롬프트에는 저장해 둔 응답을 다시 쓰는 개발용 캐시를 둔다(켜고 끌 수 있게). 화면을 고치며 같은 질문을 반복할 때 호출을 아낀다.
 3. **임베딩은 미리 한 번만**: 게시글 임베딩은 색인할 때 한 번 만들어 Chroma에 저장하고, 질문할 때는 질문 임베딩 1회만 쓴다. 임베딩은 생성 요청과 한도가 따로인지 Day 2에 확인한다.
 4. **Agent 반복 횟수를 작게**: 최대 반복 횟수를 3~4로 둔다. 과제 요구사항(최대 반복 횟수 설정)과도 맞는다.
@@ -237,10 +238,10 @@ ai-board-assistant/
 │   └── errors.py        # 오류 응답 형식 {"error": {"code", "message"}}
 ├── db.py                # MongoDB 연결, 게시글 문서 → JSON 변환
 ├── tmdb.py              # TMDB API 호출 모음 (캐시, 오류 처리)
-├── llm.py               # LLM 호출을 모아 두는 곳 (DeepInfra → Groq → Gemini 자동 전환, 임베딩, 호출 로그, 개발용 캐시)
+├── llm.py               # LLM 호출을 모아 두는 곳 (DeepInfra 채팅·임베딩, 호출 로그, 개발용 캐시)
 ├── rag/
 │   ├── documents.py     # 게시글 → chunk (머리글 붙이기, 500자 분할, 100자 겹침)
-│   ├── index.py         # 임베딩 → Chroma 저장, 글 단위 갱신, 검색
+│   ├── index.py         # 임베딩 → Chroma 저장, 글 단위 갱신(백그라운드 큐), 검색, 프로세스 간 색인 동기화
 │   └── answer.py        # 질문 → 글 단위 묶기 → 기준선 → 근거 기반 프롬프트 → 출처 검증
 ├── chroma_data/         # Chroma 색인 파일 (git 제외, --rebuild로 다시 만듦)
 ├── mcp_server/
@@ -259,7 +260,7 @@ ai-board-assistant/
 │   └── css/style.css
 ├── docs/study/          # Day별 학습 문서 (개념 설명, 스스로 점검 질문)
 ├── notebooks/           # Day별 학습 노트 (dayN_*.ipynb): 그날 구현한 것을 직접 실행하며 확인
-├── tests/               # pytest. tool 검증·오류·로그, Agent 루프 규칙, 실제 stdio 연결. 가짜 LLM·TMDB, 테스트 전용 DB
+├── tests/               # pytest. tool 검증·오류·로그, Agent 루프 규칙, 실제 stdio 연결, 핵심 모듈(rag·tmdb·llm·mcp_client·run) 단위 테스트. 가짜 LLM·TMDB, 테스트 전용 DB
 ├── logs/                # LLM 호출, 색인, RAG 답변, tool 호출, Agent 실행, MCP 서버 stderr (git 제외)
 ├── .env.example
 ├── requirements.txt
@@ -267,7 +268,7 @@ ai-board-assistant/
 └── requirements-dev.txt # 노트북 실행·테스트용 (notebook, ipykernel, pytest)
 ```
 
-환경 변수: `ADMIN_PASSWORD`, `DEEPINFRA_API_KEY`, `DEEPINFRA_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `TMDB_API_KEY`, `MONGO_URI`, `MONGO_DB`, `CHROMA_PATH`, `LLM_CACHE`
+환경 변수: `ADMIN_PASSWORD`, `DEEPINFRA_API_KEY`, `DEEPINFRA_MODEL`, `EMBEDDING_MODEL`, `GEMINI_API_KEY`·`GEMINI_MODEL`(seed 생성용, 선택), `TMDB_API_KEY`, `MONGO_URI`, `MONGO_DB`, `CHROMA_PATH`, `CHROMA_URL`(선택), `LLM_CACHE`, `PORT`
 
 TMDB 이용 조건상 README와 화면에 TMDB 출처 표기를 넣는다.
 
@@ -300,7 +301,7 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 - [x] seed에 쓸 작품 고르기 (5절의 12편)
 
 **API**
-- [x] `GET /api/posts` — 목록 (제목, 작성자, 태그, 작성일, 댓글 수, 최신순, `?tag=` `?movie_id=` 거르기)
+- [x] `GET /api/posts` — 목록 (제목, 작성자, 태그, 작성일, 댓글 수, 최신순, `?tag=` `?movie_id=` 거르기). (Day 5 이후 추가) `?q=` 제목·본문·댓글 검색, `GET /api/posts/tags` 많이 쓰인 태그 12개
 - [x] `GET /api/posts/<id>` — 상세 (본문, 댓글). 잘못된 id면 404
 - [x] `POST /api/posts` — 작성. 제목/본문 비었으면 400. 선택한 영화가 있으면 `movie` 필드도 저장
 - [x] `POST /api/posts/<id>/comments` — 댓글 작성
@@ -328,6 +329,9 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 ## 9. Day 2 결과 (2026-12-11)
 
 **LLM 연결 (`llm.py`)**
+
+> 아래는 Day 2 당시의 구현과 비교 기록이다. Day 5 이후 Groq·Gemini 예비, 자동 전환, 429 건너뛰기를 없애고 DeepInfra 모델 하나만 부르게 바꿨다(14절).
+
 - [x] DeepInfra, Groq, Gemini를 같은 코드(OpenAI 방식 API)로 부른다. 주소와 키만 다르다.
 - [x] 호출 순서: DeepInfra `DeepSeek-V4.1-Flash-1017` → DeepInfra `DeepSeek-V4-Flash` → Groq `gpt-oss-120b` → Groq `gpt-oss-20b` → Gemini `3.5-flash` → `3.7-flash` → `3.5-flash-lite`. 키가 없는 제공자는 건너뛴다.
 - [x] 429(한도 초과)를 받은 모델은 5분 동안 건너뛰고, 모두 실패하면 제공자별 실패 이유를 담은 `LLMError`를 던진다(Agent의 "실패 이유 반영"에 쓴다).
@@ -365,7 +369,7 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
   - 효과 측정(질문 13개): 1위 정답은 지시문이 있든 없든 10/10으로 같았지만, "관련 질문 최저점 − 무관 질문 최고점" 차이가 0.199 → **0.272**로 커졌다. 그래서 지시문을 쓴다.
   - 색인에 임베딩 모델 이름을 적어 두고, 지금 설정과 다르면 검색·새 글 색인 모두 멈추고 `--rebuild`를 요구한다(서로 다른 모델의 벡터가 섞이지 않게).
 - [x] Chroma에 코사인 거리로 저장. 점수 = 1 - 거리.
-- [x] 새 글·새 댓글 저장 시 그 글의 chunk만 바로 다시 색인. 임베딩을 먼저 만들고 성공하면 교체한다(실패해도 기존 색인 유지, 글 저장은 성공).
+- [x] 새 글·새 댓글 저장 시 그 글의 chunk만 바로 다시 색인. 임베딩을 먼저 만들고 성공하면 교체한다(실패해도 기존 색인 유지, 글 저장은 성공). → Day 5 이후 저장 요청 안에서 하지 않고 백그라운드 큐로 넘긴다(14절).
 
 **검색 품질 확인 (Day 3에 쓸 내용)** — 같은 질문 10개로 두 임베딩 모델을 비교했다.
 
@@ -507,3 +511,31 @@ Day 1 분량이 가장 많다. 밀리면 기능 B를 Day 2로 넘긴다. 기능 
 - 해석 오류: TMDB 실패 시연에서 "둠스데이가 댓글 수는 가장 많다"(실제 7 < 9)고 쓴 적이 있다. 숫자는 tool 결과에서 오지만 비교·해석은 LLM이 한다. 화면에 근거 글 링크와 실행 과정을 함께 보여 주는 것으로 대응.
 - 응답 시간 8~15초 대부분이 LLM 호출(분류 1 + 루프 2~3회). 분류를 규칙으로 일부 대신하거나 스트리밍으로 진행 상황을 보여 주는 개선 여지.
 - 선택 tool `get_movie_recommendations`(기능 D), README의 게시판 화면·API 목록·사용 기술·배운 점·한계 정리(발표 전).
+
+## 14. Day 5 이후 바뀐 것
+
+**LLM (`llm.py`, `run.py`, `.env.example`)**
+- Groq·Gemini 예비와 자동 전환을 없앴다. 채팅은 DeepInfra `DEEPINFRA_MODEL`(기본 `deepseek-ai/DeepSeek-V4.1-Flash-1017`) 하나, 임베딩은 DeepInfra `EMBEDDING_MODEL`(기본 `Qwen/Qwen3-Embedding-8B`) 하나다. `EMBEDDING_PROVIDER`, `GROQ_API_KEY`, `GROQ_MODEL`은 더 이상 읽지 않는다.
+- 호출이 실패하면 다른 모델로 넘어가지 않고 실패 이유 하나를 담은 `LLMError`를 던진다. 429를 받은 모델을 5분 건너뛰던 장치도 없어졌다. `ChatResult.attempts`와 RAG 응답의 `fallback_from`은 항상 빈 목록이다.
+- `run.py`의 점검은 `DEEPINFRA_API_KEY`만 본다(`[OK] LLM 키: DEEPINFRA`, 없으면 `[!!]` 경고).
+
+**RAG (`rag/`, `api/posts.py`)**
+- 글·댓글 저장 후 색인은 `index_post_async()`가 백그라운드 스레드 하나의 큐에 넣어 순서대로 처리한다. 저장 응답이 임베딩 시간만큼 늦어지지 않는다. 실패는 전처럼 `logs/rag_index.jsonl`에 남는다.
+- 상주하는 MCP 서버 프로세스도 Flask가 바꾼 색인을 보도록, 로컬 Chroma를 바꿀 때마다 `chroma_data/.index_version`을 갱신하고 검색 전에 값이 바뀌었으면 Chroma 클라이언트를 다시 연다. `CHROMA_URL`을 주면 별도 Chroma 서버(`chroma run`)에 `HttpClient`로 붙는다.
+- chunk: 본문 겹침(100자)을 붙여도 500자를 넘지 않게 겹침을 줄이거나 뺀다. 500자보다 긴 댓글은 잘라 버리지 않고 여러 조각으로 나눈다. `created_at`이 없는 글도 색인·답변이 된다.
+
+**게시판 API·화면**
+- `GET /api/posts?q=`: 띄어 쓴 단어(최대 5개)가 모두 제목·본문·댓글 중 어딘가에 있는 글. 100자 넘으면 400. 목록은 aggregate로 본문·댓글 내용 없이 댓글 수만 계산해 내려준다.
+- `GET /api/posts/tags`: 많이 쓰인 태그 12개와 글 수. 목록 화면 위의 "인기 태그" 줄에 쓴다.
+- 화면 다시 꾸밈: 다크/화이트 테마 전환(`localStorage`), 목록 검색창. 버튼 이름이 바뀌었다: "✨ AI로 점검" → "올리기 전 점검", "✨ AI 요약" → "토론 요약"의 [요약 보기], AI 도우미 "게시글 근거 답변 / Agent" → "게시글에서 찾기 / 에이전트에게 묻기", 영화 상세 "이 영화에 대해 AI에게 묻기" → "이 영화 물어보기".
+
+**Agent·MCP**
+- `tool_choice="required"`를 첫 차례만이 아니라 tool을 한 번도 부르지 않은 동안 계속 건다. 모델이 바로 답하면 그 답을 대화에 넣고 다시 요청한다.
+- 게시판 질문 답변: 영화 줄거리·감독·개봉일 같은 정보는 `get_movie_info`(TMDB)로 확인하게 했다. 게시판에 글이 없어도 줄거리 질문에는 TMDB로 답하되, 게시판 의견은 지어내지 않고 TMDB 정보와 게시판 근거를 나눠 밝힌다.
+- 중복 글 확인: 글 수정 화면의 점검은 `post_id`를 함께 보내고, Agent는 그 ID를 `detect_duplicate`의 `exclude_post_id`에 넣어 자기 글이 중복으로 잡히지 않게 한다.
+- `get_movie_info`: TMDB 한국어 줄거리가 비어 있으면 영어 줄거리를 대신 넣는다.
+- `mcp_client.py`: 연결마다 세대 번호를 두고, 호출이 실패하면 자기가 쓰던 연결일 때만 닫는다(다른 스레드가 이미 새로 연결한 것을 닫지 않게). 시간 초과된 호출은 취소한다.
+- 로그 파일(`llm_calls`, `rag_index`, `rag_answers`, `mcp_tools`, `agent_runs`)은 lock을 잡고 한 줄씩 써서 여러 스레드가 동시에 써도 줄이 섞이지 않는다.
+- `tmdb.py` 캐시는 최대 256개까지 두고 넘치면 만료된 것, 그다음 가장 오래 안 쓴 것부터 지운다(LRU).
+
+**테스트**: `tests/test_core_modules.py`(17개) 추가, `test_agent.py`에 줄거리 TMDB 답변·수정 중 중복 제외 테스트 추가. 전체 pytest 78개 통과.

@@ -6,7 +6,7 @@ Day마다 공부할 개념을 정리한 문서입니다. 각 문서는 **개념 
 | Day | 학습 문서 | 실행 노트북 | 상태 |
 | --- | --- | --- | --- |
 | 1 | [웹 게시판의 뼈대](day1_web_board.md): HTTP, Flask, fetch·XSS, MongoDB, 검증, 외부 API, seed | [day1_board.ipynb](../../notebooks/day1_board.ipynb) | 구현 완료 |
-| 2 | [LLM API와 RAG의 재료](day2_llm_rag_basics.md): 메시지·토큰, fallback, function calling, 임베딩, chunk, 벡터 DB, 검색 평가 | [day2_llm_rag.ipynb](../../notebooks/day2_llm_rag.ipynb) | 구현 완료 |
+| 2 | [LLM API와 RAG의 재료](day2_llm_rag_basics.md): 메시지·토큰, 장애 대응(LLMError, fallback 트레이드오프), function calling, 임베딩, chunk, 벡터 DB·프로세스 간 동기화, 색인 갱신(백그라운드 큐), 검색 평가 | [day2_llm_rag.ipynb](../../notebooks/day2_llm_rag.ipynb) | 구현 완료 |
 | 3 | [근거를 대며 답하는 RAG](day3_rag_answer.md): 답변 파이프라인, 기준선 측정, grounding, 출처 검증, 근거 부족 두 갈래, 프롬프트 인젝션 실험 | [day3_rag_answer.ipynb](../../notebooks/day3_rag_answer.ipynb) | 구현 완료 |
 | 4 | [MCP 서버와 tool 설계](day4_mcp.md): MCP 구조, JSON-RPC·stdio, `MCPServer`(SDK v2), tool 설계, 검증 두 겹·오류 형식, middleware 로그, 중복 기준 측정, pytest·가짜 | [day4_mcp.ipynb](../../notebooks/day4_mcp.ipynb) | 구현 완료 |
 | 5 | [Agent와 통합 시나리오](day5_agent.md): 워크플로 vs Agent, 루프와 병렬 tool 호출, 유형별 tool, 최대 반복·중복 차단, 실패 처리, 동기 Flask ↔ 비동기 MCP, 실행 로그, 안전, 테스트 질문 평가 | [day5_agent.ipynb](../../notebooks/day5_agent.ipynb) | 구현 완료 |
