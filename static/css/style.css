@@ -1027,9 +1027,49 @@ input:focus, textarea:focus {
   color: var(--ink);
 }
 .candidate-list { margin: 8px 0 14px; padding-left: 18px; }
-.candidate-list li { margin: 5px 0; font-size: 14px; }
+.candidate-list li { margin: 8px 0; font-size: 14px; }
 .candidate-list a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .candidate-list a:hover { color: var(--accent-text); }
+.candidate-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.candidate-detail {
+  margin-top: 6px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12.5px;
+}
+.candidate-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--muted);
+}
+.detail-badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.comment-cta {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-text) !important;
+  text-decoration: none !important;
+}
+.comment-cta:hover { text-decoration: underline !important; }
+.candidate-excerpt {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+.verdict-action { margin: 8px 0 12px; }
 
 .ref-movie-strip {
   display: inline-flex;

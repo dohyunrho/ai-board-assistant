@@ -80,32 +80,49 @@ def use_llm(monkeypatch, script):
 # ---------- 통합 시나리오 흐름 ----------
 
 def test_integration_flow(monkeypatch, run_log):
-    dup = {"verdict": "duplicate", "message": "거의 같은 글", "candidates": [{"post_id": "a" * 24, "title": "팽이 글", "score": 0.89}]}
+    id1, id2 = "a" * 24, "b" * 24
+    dup = {
+        "verdict": "duplicate",
+        "message": "거의 같은 글",
+        "candidates": [
+            {"post_id": id1, "title": "팽이 글 1", "score": 0.89, "level": "duplicate"},
+            {"post_id": id2, "title": "팽이 글 2", "score": 0.84, "level": "duplicate"},
+        ],
+    }
+    posts = {
+        id1: {"id": id1, "title": "팽이 글 1", "body": "본문 1", "author": "user1", "tags": ["인셉션"], "comments": [{"body": "댓글 1"}]},
+        id2: {"id": id2, "title": "팽이 글 2", "body": "본문 2", "author": "user2", "tags": ["결말해석"], "comments": []},
+    }
     mcp = FakeMCP({
         "detect_duplicate": (False, dup),
+        "get_post": lambda args: (False, posts[args["post_id"]]),
         "suggest_tags": (False, {"tags": ["결말해석", "인셉션"]}),
         "create_post_draft": (False, {"title": "인셉션 팽이, 어떻게 보셨나요?", "body": "...", "tags": [], "saved": False}),
     })
     script = use_llm(monkeypatch, ScriptedLLM(
         "duplicate_check",
         calls(("detect_duplicate", {"title": "팽이"}), ("suggest_tags", {"title": "팽이"}), ("create_post_draft", {"request": "팽이"})),
+        calls(("get_post", {"post_id": id1}), ("get_post", {"post_id": id2})),
         say("거의 같은 글이 있어 댓글로 묻기를 권합니다."),
     ))
     out = runner.run("이 질문 올려도 될까요?", draft={"title": "팽이 멈춘 건가요?", "body": "헷갈려요"}, mcp=mcp)
 
     assert out["status"] == "ok" and out["type"] == "duplicate_check" and out["type_label"] == "중복 글 확인"
-    assert [t["name"] for t in out["used_tools"]] == ["detect_duplicate", "suggest_tags", "create_post_draft"]
+    assert [t["name"] for t in out["used_tools"]] == ["detect_duplicate", "suggest_tags", "create_post_draft", "get_post"]
+    assert out["used_tools"][3]["calls"] == 2
     assert out["artifacts"]["detect_duplicate"]["verdict"] == "duplicate"
-    assert out["llm_calls"] == 3 and out["stopped_reason"] == "answered"
-    assert "[사용한 tool] detect_duplicate, suggest_tags, create_post_draft" in out["final_answer"]
-    # 작성 중인 글이 LLM에 전달되고, 그 유형의 tool만 보여 준다
+    assert [p["id"] for p in out["artifacts"]["fetched_posts"]] == [id1, id2]
+    assert out["llm_calls"] == 4 and out["stopped_reason"] == "answered"
+    assert "[사용한 tool] detect_duplicate, suggest_tags, create_post_draft, get_post ×2" in out["final_answer"]
+    # 작성 중인 글이 LLM에 전달되고, 그 유형의 tool과 get_post 안내를 보여 준다
     loop_request = script.requests[1]
+    assert "get_post" in loop_request["messages"][0]["content"]
     assert "<작성 중인 글>" in loop_request["messages"][1]["content"]
     offered = {f["function"]["name"] for f in loop_request["tools"]}
     assert offered == set(runner.TYPES["duplicate_check"]["tools"])
     # 실행 로그 한 줄
     entry = json.loads(run_log.read_text(encoding="utf-8"))
-    assert entry["type"] == "duplicate_check" and len(entry["steps"]) == 3 and entry["draft"]["title"] == "팽이 멈춘 건가요?"
+    assert entry["type"] == "duplicate_check" and len(entry["steps"]) == 5 and entry["draft"]["title"] == "팽이 멈춘 건가요?"
 
 
 def test_function_specs_drop_schema_titles_but_keep_title_argument():

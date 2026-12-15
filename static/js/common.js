@@ -241,8 +241,8 @@ function agentDetailsHtml(r) {
   const stopped = { answered: "답변 완료", max_steps: "반복 한도 도달", llm_error: "모델 연결 실패" }[r.stopped_reason] || r.stopped_reason;
   return `<div class="agent-colophon">
     ${failures}
-    <div class="agent-tools"><span class="muted">사용한 도구</span> ${tools}</div>
-    <details class="agent-steps"><summary>실행 과정 자세히 보기 · 도구 ${r.steps.length}회 · 모델 ${r.llm_calls}회 · ${(r.latency_ms / 1000).toFixed(1)}초</summary>
+    <div class="agent-tools"><span class="muted">사용한 tool</span> ${tools}</div>
+    <details class="agent-steps"><summary>실행 과정 자세히 보기 · tool ${r.steps.length}회 · 모델 ${r.llm_calls}회 · ${(r.latency_ms / 1000).toFixed(1)}초</summary>
       <p class="muted" style="margin:8px 0 4px">분류: <strong>${escapeHtml(r.type_label)}</strong> — ${escapeHtml(r.classification_reason)}</p>
       <ol class="step-list">${steps || "<li class='muted'>도구 호출 없음</li>"}</ol>
       <p class="answer-meta">종료: ${escapeHtml(stopped)} · 모델 ${escapeHtml(r.models.join(", "))} · ID ${escapeHtml(r.run_id)}</p>

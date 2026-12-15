@@ -55,10 +55,14 @@ TYPES = {
         "label": "중복 글 확인",
         "describe": "쓰려는 글이나 질문을 새로 올려도 되는지, 비슷한 글이 있는지 묻는 요청. 예: 이 질문 새 글로 올려도 될까?",
         "tools": ["detect_duplicate", "get_post", "suggest_tags", "create_post_draft"],
-        "guide": "detect_duplicate로 비슷한 글을 찾는다. <보고 있는 게시글>에 post_id가 있으면 수정 중인 글 자신이 중복으로 잡히지 않게 "
-                 "detect_duplicate의 exclude_post_id에 그 post_id를 넣는다. 같은 차례에 suggest_tags와 create_post_draft도 불러 개선된 제목과 태그를 준비한다. "
-                 "verdict가 duplicate면 새 글 대신 그 글에 댓글로 묻기를, related면 관련 글을 먼저 읽어 보고 내용이 다르면 새 글을, "
-                 "new면 새 글을 권한다. 답에는 판단, 관련 글 제목, 제안(새 글/댓글), 개선된 제목, 추천 태그를 모두 넣는다.",
+        "guide": "1단계: detect_duplicate로 비슷한 글을 찾고, 같은 차례에 suggest_tags와 create_post_draft도 불러 개선된 제목과 태그를 준비한다. "
+                 "<보고 있는 게시글>에 post_id가 있으면 수정 중인 글 자신이 중복으로 잡히지 않게 detect_duplicate의 exclude_post_id에 그 post_id를 넣는다. "
+                 "작성 중인 글의 제목이 비어 있으면 본문의 핵심 질문 한 줄을 detect_duplicate와 suggest_tags의 title로 넣는다. "
+                 "2단계: detect_duplicate 결과에 candidates(관련 게시글)가 1개 이상 있으면, 상위 1~2개 후보의 post_id로 get_post를 호출해 "
+                 "실제 본문과 댓글 상세 정보를 확인한 뒤 최종 답변을 작성한다. "
+                 "verdict가 duplicate면 새 글 대신 그 글에 댓글로 묻기를, related면 관련 글의 본문·댓글 내용을 짚어 주며 내용이 다르면 새 글을, "
+                 "new면 새 글을 권한다. 답에는 중복 가능성 판단, 관련 게시글 목록(가져온 상세 내용·댓글 논의 요약 포함), "
+                 "새 글 작성 또는 기존 글 댓글 작성 제안, 개선된 제목, 추천 태그를 모두 넣는다.",
     },
     "writing_help": {
         "label": "글쓰기 보조",
@@ -298,7 +302,12 @@ def run(request, draft=None, post_id=None, mcp=None):
                 item[0].update(fields)
                 item[2] = content
                 if fields["status"] == "ok":
-                    artifacts[item[0]["tool"]] = data
+                    tool_name = item[0]["tool"]
+                    artifacts[tool_name] = data
+                    if tool_name == "get_post" and isinstance(data, dict) and data.get("id"):
+                        fetched = artifacts.setdefault("fetched_posts", [])
+                        if not any(p.get("id") == data["id"] for p in fetched):
+                            fetched.append(data)
 
             for record, tc, content in planned:
                 if content is None:

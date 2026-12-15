@@ -175,6 +175,8 @@
       const posts = [];
       if (a.ask_board) a.ask_board.sources.filter((s) => s.cited).forEach((s) => posts.push([s.post_id, s.title]));
       if (a.detect_duplicate) a.detect_duplicate.candidates.forEach((c) => posts.push([c.post_id, c.title]));
+      if (Array.isArray(a.fetched_posts)) a.fetched_posts.forEach((p) => posts.push([p.id, p.title]));
+      else if (a.get_post && a.get_post.id) posts.push([a.get_post.id, a.get_post.title]);
       if (a.summarize_thread) posts.push([a.summarize_thread.post_id, a.summarize_thread.title]);
       const unique = [...new Map(posts).entries()];
       if (unique.length) {
